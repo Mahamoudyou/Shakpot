@@ -1,12 +1,16 @@
 import { createClient } from "./client";
 
+export const DEFAULT_RESTAURANT_ID = "00000000-0000-0000-0000-000000000001";
+
 /**
  * Téléverse directement une image vers Supabase Storage dans le bucket 'restaurant-media'.
+ * Conforme à la politique Zero-Trust V5.0 : le chemin doit débuter par le restaurantId (UUID).
  * Si Supabase n'est pas encore joignable, génère une URL de secours (Data URL).
  */
 export async function uploadProductImage(
   file: File,
-  folder: "products" | "categories" | "logos" = "products"
+  folder: "products" | "categories" | "logos" = "products",
+  restaurantId: string = DEFAULT_RESTAURANT_ID
 ): Promise<{ url: string; error?: string }> {
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -39,7 +43,8 @@ export async function uploadProductImage(
       .replace(/-+/g, "-")
       .slice(0, 30);
 
-    const fileName = `${folder}/${Date.now()}_${sanitizedBase}.${fileExt}`;
+    // Conforme Zero-Trust V5.0 : {restaurant_id}/{folder}/{timestamp}_{name}.{ext}
+    const fileName = `${restaurantId}/${folder}/${Date.now()}_${sanitizedBase}.${fileExt}`;
 
     // Téléversement direct dans le bucket 'restaurant-media'
     const { data, error } = await supabase.storage
