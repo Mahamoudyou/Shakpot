@@ -15,6 +15,11 @@ Les règles générales de collaboration sont dans `~/.claude/CLAUDE.md` (autono
 - Quand c'est demandé : commit clair → push → vérifier le déploiement Netlify (journaux en cas d'échec, corriger soi-même) → donner le lien public vérifié du site.
 - Si le schéma de base change, mettre à jour `supabase.sql` (idempotent, non destructif : `ON CONFLICT DO NOTHING`, pas de suppression de données) et l'appliquer dans Supabase, puis relancer `tests_verification_v5.sql`.
 
+## Accès propriétaire (owner) : JAMAIS dans le site
+- L'utilisateur revend cette solution à des fast-foods : lui seul gère les comptes owner (création, mot de passe, droits).
+- Ne jamais ajouter dans le site de formulaire ou de page permettant de changer mot de passe, email, rôles ou accès owner.
+- Ces opérations se font uniquement depuis Supabase (éditeur SQL ; requête enregistrée « OWNER - Changer mot de passe proprietaire »).
+
 ## Sécurité
 - Ne jamais exposer ni commiter : `.env.local`, clés Supabase, mots de passe, tokens. Ne pas les afficher dans les réponses.
 - Ne pas modifier les clés internes de stockage (`shakpot_cart`, `shakpot_*`) : les renommer ferait perdre les paniers des clients.

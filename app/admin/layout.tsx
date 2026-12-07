@@ -162,12 +162,9 @@ export default function AdminLayout({
         <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
           <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-4">
 
-            {/* Logo Naan Stop */}
-            <Link href="/" className="flex items-center gap-2.5 group flex-shrink-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-600 to-rose-700 flex items-center justify-center text-white font-black text-xs shadow-sm shadow-primary-600/30 group-hover:scale-105 transition-transform">
-                SP
-              </div>
-              <span className="hidden sm:inline text-xl font-black text-foreground tracking-tight group-hover:text-primary-600 transition-colors">
+            {/* Nom du restaurant (retour au site) */}
+            <Link href="/" className="flex items-center group flex-shrink-0">
+              <span className="text-lg sm:text-xl font-black text-foreground tracking-tight group-hover:text-primary-600 transition-colors">
                 NAAN STOP
               </span>
             </Link>
