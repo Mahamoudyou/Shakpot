@@ -1,557 +1,581 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { Category, Product, VariationGroup } from "@/types";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-import { createClient as createSupabaseClient } from "@/lib/supabase/client";
+import type { Database } from "@/types/database.types";
+import { createClient } from "@/lib/supabase/client";
+import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { generateUUID, isUUID } from "@/lib/uuid";
 
-// ==================== CONFIGURATION SUPABASE ====================
-const RESTAURANT_ID = "00000000-0000-0000-0000-000000000001";
-
-function isSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-  return (
-    url.length > 0 &&
-    !url.includes("votre-projet") &&
-    !url.includes("mock.supabase.co") &&
-    url.startsWith("https://")
-  );
-}
-
-// Helper pour obtenir un client Supabase non-typÃ© (Ã©vite les erreurs never sur les nouvelles tables)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function getDb(): any {
-  return createSupabaseClient();
-}
-
-// ==================== DONNÃ‰ES PAR DÃ‰FAUT ====================
+// ==================== DONNÉES OFFICIELLES PAR DÉFAUT (AVEC UUIDs VALIDES) ====================
+// Utilisées en mode local (sans Supabase) et comme dernier recours si la base est injoignable
+// sans cache local disponible. Identiques au seed de supabase.sql.
 export const INITIAL_CATEGORIES: Category[] = [
-  { id: "1", name: "Burgers", slug: "burgers", display_order: 1 },
-  { id: "2", name: "Tacos", slug: "tacos", display_order: 2 },
-  { id: "3", name: "Sandwichs", slug: "sandwichs", display_order: 3 },
-  { id: "4", name: "Boissons", slug: "boissons", display_order: 4 },
+  { id: "a0000000-0000-0000-0000-000000000001", name: "Burgers", slug: "burgers", display_order: 1 },
+  { id: "a0000000-0000-0000-0000-000000000002", name: "Tacos", slug: "tacos", display_order: 2 },
+  { id: "a0000000-0000-0000-0000-000000000003", name: "Sandwichs", slug: "sandwichs", display_order: 3 },
+  { id: "a0000000-0000-0000-0000-000000000004", name: "Boissons", slug: "boissons", display_order: 4 },
 ];
 
 export const INITIAL_VARIATIONS: VariationGroup[] = [
   {
-    id: "v1",
+    id: "c0000000-0000-0000-0000-000000000001",
     title: "TYPES DE BURGER",
     type: "single",
     isRequired: true,
-    categoryIds: ["1"],
+    categoryIds: ["a0000000-0000-0000-0000-000000000001"],
     options: [
-      { id: "o1", name: "Chicken", price: 0, basePrice: 500 },
-      { id: "o2", name: "Beef burger", price: 100, basePrice: 600 },
-      { id: "o3", name: "Zinger", price: 200, basePrice: 700 },
-      { id: "o4", name: "Double chicken", price: 400, basePrice: 900 },
-      { id: "o5", name: "Double beef", price: 400, basePrice: 900 },
-      { id: "o6", name: "Double Zinger", price: 500, basePrice: 1000 },
+      { id: "d0000000-0000-0000-0000-000000000001", name: "Chicken", price: 0, basePrice: 500 },
+      { id: "d0000000-0000-0000-0000-000000000002", name: "Beef burger", price: 100, basePrice: 600 },
+      { id: "d0000000-0000-0000-0000-000000000003", name: "Zinger", price: 200, basePrice: 700 },
+      { id: "d0000000-0000-0000-0000-000000000004", name: "Double chicken", price: 400, basePrice: 900 },
+      { id: "d0000000-0000-0000-0000-000000000005", name: "Double beef", price: 400, basePrice: 900 },
+      { id: "d0000000-0000-0000-0000-000000000006", name: "Double Zinger", price: 500, basePrice: 1000 },
     ],
   },
   {
-    id: "v2",
-    title: "SAUCES",
-    type: "multiple_with_quantity",
-    isRequired: false,
-    categoryIds: ["1", "2", "3"],
-    options: [
-      { id: "s1", name: "Sauce AlgÃ©rienne", price: 0 },
-      { id: "s2", name: "Sauce SamouraÃ¯", price: 0 },
-      { id: "s3", name: "Sauce Barbecue", price: 0 },
-      { id: "s4", name: "Sauce Andalouse", price: 0 },
-      { id: "s5", name: "Sauce FromagÃ¨re", price: 0 },
-      { id: "s6", name: "Sauce Shakpot", price: 100 },
-      { id: "s7", name: "Mayonnaise", price: 0 },
-      { id: "s8", name: "Ketchup", price: 0 },
-    ],
-  },
-  {
-    id: "v3",
-    title: "EXTRAS ET SUPPLÃ‰MENTS",
-    type: "multiple_with_quantity",
-    isRequired: false,
-    categoryIds: ["1", "2"],
-    options: [
-      { id: "e1", name: "Double Cheddar fondu", price: 200 },
-      { id: "e2", name: "Frites croustillantes", price: 300 },
-      { id: "e3", name: "Oignons caramÃ©lisÃ©s", price: 150 },
-      { id: "e4", name: "JalapeÃ±os piments", price: 100 },
-      { id: "e5", name: "GratinÃ© Cheddar au four", price: 250 },
-      { id: "e6", name: "Canette fraÃ®che 33cl", price: 300 },
-    ],
-  },
-  {
-    id: "v4",
+    id: "c0000000-0000-0000-0000-000000000004",
     title: "FORMAT DU TACOS",
     type: "single",
     isRequired: true,
-    categoryIds: ["2"],
+    categoryIds: ["a0000000-0000-0000-0000-000000000002"],
     options: [
-      { id: "t1", name: "Format Simple (L)", price: 0, basePrice: 1500 },
-      { id: "t2", name: "Format Maxi (XL)", price: 300, basePrice: 1800 },
-      { id: "t3", name: "Format Giga (XXL)", price: 700, basePrice: 2200 },
+      { id: "d0000000-0000-0000-0000-000000000031", name: "Format Simple (L)", price: 0, basePrice: 1500 },
+      { id: "d0000000-0000-0000-0000-000000000032", name: "Format Maxi (XL)", price: 300, basePrice: 1800 },
+      { id: "d0000000-0000-0000-0000-000000000033", name: "Format Giga (XXL)", price: 700, basePrice: 2200 },
     ],
   },
   {
-    id: "v5",
+    id: "c0000000-0000-0000-0000-000000000005",
     title: "TYPE DE PAIN",
     type: "single",
     isRequired: true,
-    categoryIds: ["3"],
+    categoryIds: ["a0000000-0000-0000-0000-000000000003"],
     options: [
-      { id: "p1", name: "Pain Baguette traditionnel", price: 0, basePrice: 1000 },
-      { id: "p2", name: "Galette Tortilla", price: 0, basePrice: 1000 },
+      { id: "d0000000-0000-0000-0000-000000000041", name: "Pain Baguette traditionnel", price: 0, basePrice: 1000 },
+      { id: "d0000000-0000-0000-0000-000000000042", name: "Galette Tortilla", price: 0, basePrice: 1000 },
+    ],
+  },
+  {
+    id: "c0000000-0000-0000-0000-000000000002",
+    title: "SAUCES",
+    type: "multiple_with_quantity",
+    isRequired: false,
+    categoryIds: [
+      "a0000000-0000-0000-0000-000000000001",
+      "a0000000-0000-0000-0000-000000000002",
+      "a0000000-0000-0000-0000-000000000003",
+    ],
+    options: [
+      { id: "d0000000-0000-0000-0000-000000000011", name: "Sauce Algérienne", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000012", name: "Sauce Samouraï", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000013", name: "Sauce Barbecue", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000014", name: "Sauce Andalouse", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000015", name: "Sauce Fromagère", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000016", name: "Sauce Shakpot", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000017", name: "Mayonnaise", price: 0 },
+      { id: "d0000000-0000-0000-0000-000000000018", name: "Ketchup", price: 0 },
+    ],
+  },
+  {
+    id: "c0000000-0000-0000-0000-000000000003",
+    title: "EXTRAS ET SUPPLÉMENTS",
+    type: "multiple_with_quantity",
+    isRequired: false,
+    categoryIds: [
+      "a0000000-0000-0000-0000-000000000001",
+      "a0000000-0000-0000-0000-000000000002",
+    ],
+    options: [
+      { id: "d0000000-0000-0000-0000-000000000021", name: "Double Cheddar fondu", price: 200 },
+      { id: "d0000000-0000-0000-0000-000000000022", name: "Frites croustillantes", price: 300 },
+      { id: "d0000000-0000-0000-0000-000000000023", name: "Oignons caramélisés", price: 150 },
+      { id: "d0000000-0000-0000-0000-000000000024", name: "Jalapeños piments", price: 100 },
+      { id: "d0000000-0000-0000-0000-000000000025", name: "Gratiné Cheddar au four", price: 250 },
+      { id: "d0000000-0000-0000-0000-000000000026", name: "Canette fraîche 33cl", price: 300 },
     ],
   },
 ];
 
 export const INITIAL_PRODUCTS: Product[] = [
   {
-    id: "p1",
+    id: "b0000000-0000-0000-0000-000000000001",
     name: "Classic Cheeseburger",
     slug: "classic-cheeseburger",
-    description: "Steak hachÃ© de bÅ“uf, double cheddar fondu, salade, tomate, sauce maison.",
+    description: "Steak haché de bœuf, double cheddar fondu, salade, tomate, sauce maison.",
     price: 600,
-    category_id: "1",
+    category_id: "a0000000-0000-0000-0000-000000000001",
     image_url: "/images/hero-burger.jpg",
     is_available: true,
     is_promotion: false,
   },
   {
-    id: "p2",
+    id: "b0000000-0000-0000-0000-000000000002",
     name: "Tacos Maxi Viande",
     slug: "tacos-maxi-viande",
-    description: "Poulet marinÃ©, viande hachÃ©e, frites, sauce fromagÃ¨re onctueuse.",
+    description: "Poulet mariné, viande hachée, frites, sauce fromagère onctueuse.",
     price: 1800,
     promotion_price: 1600,
-    category_id: "2",
+    category_id: "a0000000-0000-0000-0000-000000000002",
     image_url: "/images/tacos-maxi.jpg",
     is_available: true,
     is_promotion: true,
   },
   {
-    id: "p3",
+    id: "b0000000-0000-0000-0000-000000000003",
     name: "Chicken Burger",
     slug: "chicken-burger",
-    description: "Poulet panÃ© croustillant, cheddar, salade, mayonnaise.",
+    description: "Poulet pané croustillant, cheddar, salade, mayonnaise.",
     price: 500,
-    category_id: "1",
+    category_id: "a0000000-0000-0000-0000-000000000001",
     image_url: "/images/hero-burger.jpg",
     is_available: true,
     is_promotion: false,
   },
   {
-    id: "p4",
+    id: "b0000000-0000-0000-0000-000000000004",
     name: "Sandwich Kefta",
     slug: "sandwich-kefta",
-    description: "Pain baguette, kefta grillÃ©e, oignons, frites, sauce au choix.",
+    description: "Pain baguette, kefta grillée, oignons, frites, sauce au choix.",
     price: 1000,
-    category_id: "3",
+    category_id: "a0000000-0000-0000-0000-000000000003",
     image_url: "/images/sandwich-kefta.jpg",
     is_available: true,
     is_promotion: false,
   },
   {
-    id: "p5",
+    id: "b0000000-0000-0000-0000-000000000005",
     name: "Coca-Cola",
     slug: "coca-cola",
-    description: "Canette 33cl bien fraÃ®che, servie avec glaÃ§ons et citron.",
+    description: "Canette 33cl bien fraîche, servie avec glaçons et citron.",
     price: 300,
-    category_id: "4",
+    category_id: "a0000000-0000-0000-0000-000000000004",
     image_url: "/images/coca-cola.jpg",
     is_available: true,
     is_promotion: false,
   },
 ];
 
-// ClÃ©s localStorage
+// Clés localStorage : base locale (mode sans Supabase) ou cache du dernier état distant (mode Supabase)
 const STORAGE_KEYS = {
   CATEGORIES: "shakpot_categories",
   VARIATIONS: "shakpot_variations",
   PRODUCTS: "shakpot_products",
-};
+} as const;
+
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+type CategoryRow = Database["public"]["Tables"]["categories"]["Row"];
+type ProductRow = Database["public"]["Tables"]["products"]["Row"];
+type VariationGroupRow = Database["public"]["Tables"]["variation_groups"]["Row"];
+type VariationOptionRow = Database["public"]["Tables"]["variation_options"]["Row"];
+type VariationGroupWithOptions = VariationGroupRow & { variation_options: VariationOptionRow[] | null };
 
 interface RestaurantContextType {
   categories: Category[];
   variations: VariationGroup[];
   products: Product[];
   isHydrated: boolean;
+  /** "supabase" : données issues de la base ; "local" : mode démonstration (localStorage). */
+  dataSource: "supabase" | "local";
+  /** Message d'erreur si la base Supabase est injoignable (données affichées depuis le cache). */
+  loadError: string | null;
 
-  // CatÃ©gories
-  addCategory: (cat: Omit<Category, "id">) => Category;
-  updateCategory: (cat: Category) => void;
-  deleteCategory: (catId: string) => void;
+  // Catégories
+  addCategory: (cat: Omit<Category, "id">) => Promise<ActionResult>;
+  updateCategory: (cat: Category) => Promise<ActionResult>;
+  deleteCategory: (catId: string) => Promise<ActionResult>;
 
   // Variations
-  addVariation: (v: Omit<VariationGroup, "id">) => VariationGroup;
-  updateVariation: (v: VariationGroup) => void;
-  deleteVariation: (vId: string) => void;
+  addVariation: (v: Omit<VariationGroup, "id">) => Promise<ActionResult>;
+  updateVariation: (v: VariationGroup) => Promise<ActionResult>;
+  deleteVariation: (vId: string) => Promise<ActionResult>;
 
   // Produits
-  addProduct: (p: Omit<Product, "id">) => Product;
-  updateProduct: (p: Product) => void;
-  deleteProduct: (pId: string) => void;
-  toggleProductAvailability: (pId: string) => void;
+  addProduct: (p: Omit<Product, "id">) => Promise<ActionResult>;
+  updateProduct: (p: Product) => Promise<ActionResult>;
+  deleteProduct: (pId: string) => Promise<ActionResult>;
+  toggleProductAvailability: (pId: string) => Promise<ActionResult>;
 
-  // RÃ©initialisation
+  // Réinitialisation (mode local uniquement) & Rechargement
   resetToDefaults: () => void;
+  reloadFromBackend: () => Promise<void>;
 }
 
 const RestaurantContext = createContext<RestaurantContextType | undefined>(undefined);
+
+// ==================== HELPERS DE CONVERSION ====================
+function mapCategory(c: CategoryRow): Category {
+  return {
+    id: c.id,
+    name: c.name,
+    slug: c.slug,
+    display_order: c.display_order,
+    image_url: c.image_url ?? undefined,
+  };
+}
+
+function mapProduct(p: ProductRow): Product {
+  return {
+    id: p.id,
+    name: p.name,
+    slug: p.slug,
+    description: p.description ?? "",
+    price: p.price,
+    category_id: p.category_id,
+    image_url: p.image_url ?? undefined,
+    is_available: p.is_available ?? true,
+    is_promotion: p.is_promotion ?? false,
+    promotion_price: p.promotion_price,
+  };
+}
+
+function mapVariation(v: VariationGroupWithOptions): VariationGroup {
+  const options = [...(v.variation_options ?? [])].sort(
+    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.created_at.localeCompare(b.created_at)
+  );
+  return {
+    id: v.id,
+    title: v.title,
+    type: v.type,
+    isRequired: v.is_required ?? false,
+    categoryIds: v.category_ids ?? [],
+    options: options.map((o) => ({
+      id: o.id,
+      name: o.name,
+      price: o.price_adjustment || o.price || 0,
+      basePrice: o.base_price ?? undefined,
+    })),
+  };
+}
+
+function readLocal<T>(key: string): T[] | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function errorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
+    return err.message;
+  }
+  return "Erreur inconnue. Vérifiez votre connexion internet.";
+}
+
+/** Garantit des identifiants UUID valides pour les options (exigés par PostgreSQL). */
+function withValidOptionIds(options: VariationGroup["options"]): VariationGroup["options"] {
+  return (options || []).map((o) => ({ ...o, id: isUUID(o.id) ? o.id : generateUUID() }));
+}
 
 export function RestaurantProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [variations, setVariations] = useState<VariationGroup[]>(INITIAL_VARIATIONS);
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const useSupabase = isSupabaseConfigured();
+  const loadSeq = useRef(0);
 
-  // Charger depuis Supabase ou localStorage au montage
-  const loadFromStorage = useCallback(async () => {
-    if (isSupabaseConfigured()) {
-      // ============ MODE SUPABASE ============
-      try {
-        const supabase = getDb();
-
-        const [catsRes, varsRes, prodsRes] = await Promise.all([
-          supabase
-            .from("categories")
-            .select("*")
-            .eq("restaurant_id", RESTAURANT_ID)
-            .order("display_order", { ascending: true }),
-          supabase
-            .from("variation_groups")
-            .select("*, variation_options(*)")
-            .eq("restaurant_id", RESTAURANT_ID),
-          supabase
-            .from("products")
-            .select("*")
-            .eq("restaurant_id", RESTAURANT_ID)
-            .order("created_at", { ascending: true }),
-        ]);
-
-        if (catsRes.data && catsRes.data.length > 0) {
-          setCategories(
-            catsRes.data.map((c: any) => ({
-              id: c.id,
-              name: c.name,
-              slug: c.slug,
-              display_order: c.display_order,
-              image_url: c.image_url,
-            }))
-          );
-        }
-
-        if (varsRes.data && varsRes.data.length > 0) {
-          setVariations(
-            varsRes.data.map((v: any) => ({
-              id: v.id,
-              title: v.title,
-              type: v.type,
-              isRequired: v.is_required ?? false,
-              categoryIds: v.category_ids ?? [],
-              options: (v.variation_options ?? []).map((o: any) => ({
-                id: o.id,
-                name: o.name,
-                price: o.price_adjustment ?? 0,
-                basePrice: o.base_price,
-              })),
-            }))
-          );
-        }
-
-        if (prodsRes.data && prodsRes.data.length > 0) {
-          setProducts(
-            prodsRes.data.map((p: any) => ({
-              id: p.id,
-              name: p.name,
-              slug: p.slug,
-              description: p.description ?? "",
-              price: p.price,
-              category_id: p.category_id,
-              image_url: p.image_url,
-              is_available: p.is_available ?? true,
-              is_promotion: p.is_promotion ?? false,
-              promotion_price: p.promotion_price,
-            }))
-          );
-        }
-      } catch (e) {
-        console.error("Erreur Supabase, fallback localStorage :", e);
-        loadFromLocalStorage();
-      } finally {
-        setIsHydrated(true);
-      }
-    } else {
-      // ============ MODE LOCALSTORAGE ============
-      loadFromLocalStorage();
+  // Applique le cache local (base locale ou dernier état distant connu)
+  const applyLocalSnapshot = useCallback(() => {
+    const cats = readLocal<Category>(STORAGE_KEYS.CATEGORIES);
+    const vars = readLocal<VariationGroup>(STORAGE_KEYS.VARIATIONS);
+    const prods = readLocal<Product>(STORAGE_KEYS.PRODUCTS);
+    // Le snapshot n'est appliqué que s'il est complet, pour ne jamais mélanger plusieurs sources
+    if (cats && vars && prods) {
+      setCategories(cats);
+      setVariations(vars);
+      setProducts(prods);
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  const loadFromLocalStorage = () => {
-    try {
-      const storedCats = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
-      if (storedCats) {
-        const parsed = JSON.parse(storedCats);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setCategories(parsed);
-        }
-      }
+  // Chargement : Supabase est la seule source de vérité lorsqu'il est configuré
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
 
-      const storedVars = localStorage.getItem(STORAGE_KEYS.VARIATIONS);
-      if (storedVars) {
-        const parsed = JSON.parse(storedVars);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setVariations(parsed);
-        }
-      }
-
-      const storedProds = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
-      if (storedProds) {
-        const parsed = JSON.parse(storedProds);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setProducts(parsed);
-        }
-      }
-    } catch (e) {
-      console.error("Erreur de chargement des donnÃ©es restaurant :", e);
-    } finally {
+    if (!useSupabase) {
+      applyLocalSnapshot();
       setIsHydrated(true);
+      return;
     }
-  };
+
+    try {
+      const supabase = createClient();
+      const [catsRes, varsRes, prodsRes] = await Promise.all([
+        supabase
+          .from("categories")
+          .select("*")
+          .eq("restaurant_id", RESTAURANT_ID)
+          .order("display_order", { ascending: true }),
+        supabase
+          .from("variation_groups")
+          .select("*, variation_options(*)")
+          .eq("restaurant_id", RESTAURANT_ID)
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("products")
+          .select("*")
+          .eq("restaurant_id", RESTAURANT_ID)
+          .order("created_at", { ascending: true }),
+      ]);
+
+      const firstError = catsRes.error || varsRes.error || prodsRes.error;
+      if (firstError) throw firstError;
+
+      // Une réponse plus récente a déjà été appliquée : ignorer celle-ci
+      if (seq !== loadSeq.current) return;
+
+      const loadedCats = (catsRes.data ?? []).map(mapCategory);
+      const loadedVars = ((varsRes.data ?? []) as VariationGroupWithOptions[]).map(mapVariation);
+      const loadedProds = (prodsRes.data ?? []).map(mapProduct);
+
+      setCategories(loadedCats);
+      setVariations(loadedVars);
+      setProducts(loadedProds);
+      setLoadError(null);
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      console.warn("Supabase injoignable, affichage du dernier état connu :", e);
+      setLoadError(errorMessage(e));
+      applyLocalSnapshot();
+    } finally {
+      if (seq === loadSeq.current) setIsHydrated(true);
+    }
+  }, [useSupabase, applyLocalSnapshot]);
+
+  // Persistance : base locale (mode local) ou cache hors-ligne (mode Supabase)
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
+      localStorage.setItem(STORAGE_KEYS.VARIATIONS, JSON.stringify(variations));
+      localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
+    } catch {
+      // Stockage plein ou indisponible (navigation privée) : sans conséquence
+    }
+  }, [categories, variations, products, isHydrated]);
 
   useEffect(() => {
-    loadFromStorage();
+    // Chargement initial après le montage (localStorage / Supabase indisponibles pendant le rendu serveur)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronisation avec une source externe
+    void load();
 
-    // Ã‰couter les changements multi-onglets / inter-fenÃªtres
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => void load(), 250);
+    };
+
+    // Mode local : synchronisation entre onglets du même navigateur
     const handleStorageChange = (e: StorageEvent) => {
       if (
-        e.key === STORAGE_KEYS.CATEGORIES ||
-        e.key === STORAGE_KEYS.VARIATIONS ||
-        e.key === STORAGE_KEYS.PRODUCTS
+        !useSupabase &&
+        (e.key === STORAGE_KEYS.CATEGORIES ||
+          e.key === STORAGE_KEYS.VARIATIONS ||
+          e.key === STORAGE_KEYS.PRODUCTS)
       ) {
-        loadFromStorage();
+        scheduleReload();
       }
     };
 
-    const handleCustomSync = () => {
-      loadFromStorage();
+    // Retour sur l'onglet (smartphones) : rafraîchir les données
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") scheduleReload();
     };
 
     window.addEventListener("storage", handleStorageChange);
-    window.addEventListener("shakpot_data_sync", handleCustomSync);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    // Supabase Realtime : synchronisation instantanée multi-appareils
+    const supabase = useSupabase ? createClient() : null;
+    const channel = supabase
+      ?.channel(`shakpot-menu-${RESTAURANT_ID}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products", filter: `restaurant_id=eq.${RESTAURANT_ID}` },
+        scheduleReload
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "categories", filter: `restaurant_id=eq.${RESTAURANT_ID}` },
+        scheduleReload
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "variation_groups", filter: `restaurant_id=eq.${RESTAURANT_ID}` },
+        scheduleReload
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "variation_options" }, scheduleReload)
+      .subscribe();
 
     return () => {
+      if (reloadTimer) clearTimeout(reloadTimer);
       window.removeEventListener("storage", handleStorageChange);
-      window.removeEventListener("shakpot_data_sync", handleCustomSync);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (supabase && channel) void supabase.removeChannel(channel);
     };
-  }, [loadFromStorage]);
+  }, [load, useSupabase]);
 
-  // Sauvegarde helper
-  const triggerSync = () => {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("shakpot_data_sync"));
-    }
+  /**
+   * Exécute une écriture distante. La mise à jour optimiste est déjà appliquée par l'appelant ;
+   * en cas d'échec, l'état est rechargé depuis la base pour annuler la modification.
+   */
+  const runRemote = useCallback(
+    async (operation: () => PromiseLike<{ error: { message: string } | null }>): Promise<ActionResult> => {
+      if (!useSupabase) return { ok: true };
+      try {
+        const { error } = await operation();
+        if (error) throw error;
+        return { ok: true };
+      } catch (e) {
+        await load();
+        return { ok: false, error: errorMessage(e) };
+      }
+    },
+    [useSupabase, load]
+  );
+
+  // ==================== ACTIONS CATÉGORIES ====================
+  const upsertCategoryRemote = (cat: Category) =>
+    runRemote(() =>
+      createClient().rpc("admin_upsert_category", {
+        p_category_id: cat.id,
+        p_restaurant_id: RESTAURANT_ID,
+        p_name: cat.name,
+        p_slug: cat.slug,
+        p_display_order: cat.display_order ?? 0,
+        p_image_url: cat.image_url || null,
+      })
+    );
+
+  const addCategory = async (catData: Omit<Category, "id">): Promise<ActionResult> => {
+    const newCat: Category = { ...catData, id: generateUUID() };
+    setCategories((prev) => [...prev, newCat]);
+    return upsertCategoryRemote(newCat);
   };
 
-  // ==================== ACTIONS CATÃ‰GORIES ====================
-  const addCategory = (catData: Omit<Category, "id">): Category => {
-    const newCat: Category = {
-      ...catData,
-      id: `cat_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-    };
-    const updated = [...categories, newCat];
-    setCategories(updated);
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(updated));
-    // Supabase async (fire & forget)
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("categories").insert({
-        id: newCat.id,
-        restaurant_id: RESTAURANT_ID,
-        name: newCat.name,
-        slug: newCat.slug,
-        display_order: newCat.display_order ?? 0,
-        image_url: newCat.image_url,
-      }).then(({ error }: { error: any }) => { if (error) console.warn("Supabase addCategory:", error.message); });
-    }
-    triggerSync();
-    return newCat;
+  const updateCategory = async (cat: Category): Promise<ActionResult> => {
+    setCategories((prev) => prev.map((c) => (c.id === cat.id ? cat : c)));
+    return upsertCategoryRemote(cat);
   };
 
-  const updateCategory = (cat: Category) => {
-    const updated = categories.map((c) => (c.id === cat.id ? cat : c));
-    setCategories(updated);
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("categories").update({
-        name: cat.name,
-        slug: cat.slug,
-        display_order: cat.display_order ?? 0,
-        image_url: cat.image_url,
-      }).eq("id", cat.id).then(({ error }: { error: any }) => { if (error) console.warn("Supabase updateCategory:", error.message); });
+  const deleteCategory = async (catId: string): Promise<ActionResult> => {
+    if (products.some((p) => p.category_id === catId)) {
+      return {
+        ok: false,
+        error: "Cette catégorie contient encore des plats. Déplacez-les ou supprimez-les d'abord.",
+      };
     }
-    triggerSync();
-  };
-
-  const deleteCategory = (catId: string) => {
-    const updated = categories.filter((c) => c.id !== catId);
-    setCategories(updated);
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("categories").delete().eq("id", catId).then(({ error }: { error: any }) => { if (error) console.warn("Supabase deleteCategory:", error.message); });
-    }
-    triggerSync();
+    setCategories((prev) => prev.filter((c) => c.id !== catId));
+    setVariations((prev) =>
+      prev.map((v) => ({ ...v, categoryIds: v.categoryIds.filter((id) => id !== catId) }))
+    );
+    return runRemote(() => createClient().rpc("admin_delete_category", { p_category_id: catId }));
   };
 
   // ==================== ACTIONS VARIATIONS ====================
-  const addVariation = (vData: Omit<VariationGroup, "id">): VariationGroup => {
+  const upsertVariationRemote = (v: VariationGroup) =>
+    runRemote(() =>
+      createClient().rpc("admin_upsert_variation_group", {
+        p_group_id: v.id,
+        p_restaurant_id: RESTAURANT_ID,
+        p_title: v.title,
+        p_type: v.type,
+        p_is_required: v.isRequired ?? false,
+        p_category_ids: v.categoryIds ?? [],
+        p_options: v.options.map((o) => ({
+          id: o.id,
+          name: o.name,
+          price: o.price ?? 0,
+          basePrice: o.basePrice ?? null,
+        })),
+      })
+    );
+
+  const addVariation = async (vData: Omit<VariationGroup, "id">): Promise<ActionResult> => {
     const newVar: VariationGroup = {
       ...vData,
-      id: `var_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: generateUUID(),
+      options: withValidOptionIds(vData.options),
     };
-    const updated = [...variations, newVar];
-    setVariations(updated);
-    localStorage.setItem(STORAGE_KEYS.VARIATIONS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("variation_groups").insert({
-        id: newVar.id,
-        restaurant_id: RESTAURANT_ID,
-        title: newVar.title,
-        type: newVar.type,
-        is_required: newVar.isRequired ?? false,
-        category_ids: newVar.categoryIds ?? [],
-      }).then(async ({ error }: { error: any }) => {
-        if (error) { console.warn("Supabase addVariation group:", error.message); return; }
-        if (newVar.options && newVar.options.length > 0) {
-          const opts = newVar.options.map(o => ({
-            id: o.id,
-            variation_group_id: newVar.id,
-            name: o.name,
-            price_adjustment: o.price ?? 0,
-            base_price: o.basePrice,
-          }));
-          const { error: optsErr } = await supabase.from("variation_options").insert(opts);
-          if (optsErr) console.warn("Supabase addVariation options:", optsErr.message);
-        }
-      });
-    }
-    triggerSync();
-    return newVar;
+    setVariations((prev) => [...prev, newVar]);
+    return upsertVariationRemote(newVar);
   };
 
-  const updateVariation = (v: VariationGroup) => {
-    const updated = variations.map((item) => (item.id === v.id ? v : item));
-    setVariations(updated);
-    localStorage.setItem(STORAGE_KEYS.VARIATIONS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("variation_groups").update({
-        title: v.title,
-        type: v.type,
-        is_required: v.isRequired ?? false,
-        category_ids: v.categoryIds ?? [],
-      }).eq("id", v.id).then(({ error }: { error: any }) => { if (error) console.warn("Supabase updateVariation:", error.message); });
-    }
-    triggerSync();
+  const updateVariation = async (v: VariationGroup): Promise<ActionResult> => {
+    const updated: VariationGroup = { ...v, options: withValidOptionIds(v.options) };
+    setVariations((prev) => prev.map((item) => (item.id === v.id ? updated : item)));
+    return upsertVariationRemote(updated);
   };
 
-  const deleteVariation = (vId: string) => {
-    const updated = variations.filter((item) => item.id !== vId);
-    setVariations(updated);
-    localStorage.setItem(STORAGE_KEYS.VARIATIONS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("variation_groups").delete().eq("id", vId).then(({ error }: { error: any }) => { if (error) console.warn("Supabase deleteVariation:", error.message); });
-    }
-    triggerSync();
+  const deleteVariation = async (vId: string): Promise<ActionResult> => {
+    setVariations((prev) => prev.filter((item) => item.id !== vId));
+    return runRemote(() => createClient().rpc("admin_delete_variation_group", { p_group_id: vId }));
   };
 
   // ==================== ACTIONS PRODUITS ====================
-  const addProduct = (pData: Omit<Product, "id">): Product => {
-    const newProd: Product = {
-      ...pData,
-      id: `p_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-    };
-    const updated = [...products, newProd];
-    setProducts(updated);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("products").insert({
-        id: newProd.id,
-        restaurant_id: RESTAURANT_ID,
-        name: newProd.name,
-        slug: newProd.slug,
-        description: newProd.description ?? "",
-        price: newProd.price,
-        category_id: newProd.category_id,
-        image_url: newProd.image_url,
-        is_available: newProd.is_available ?? true,
-        is_promotion: newProd.is_promotion ?? false,
-        promotion_price: newProd.promotion_price ?? null,
-      }).then(({ error }: { error: any }) => { if (error) console.warn("Supabase addProduct:", error.message); });
-    }
-    triggerSync();
-    return newProd;
-  };
-
-  const updateProduct = (p: Product) => {
-    const updated = products.map((item) => (item.id === p.id ? p : item));
-    setProducts(updated);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("products").update({
-        name: p.name,
-        slug: p.slug,
-        description: p.description ?? "",
-        price: p.price,
-        category_id: p.category_id,
-        image_url: p.image_url,
-        is_available: p.is_available ?? true,
-        is_promotion: p.is_promotion ?? false,
-        promotion_price: p.promotion_price ?? null,
-      }).eq("id", p.id).then(({ error }: { error: any }) => { if (error) console.warn("Supabase updateProduct:", error.message); });
-    }
-    triggerSync();
-  };
-
-  const deleteProduct = (pId: string) => {
-    const updated = products.filter((item) => item.id !== pId);
-    setProducts(updated);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
-    if (isSupabaseConfigured()) {
-      const supabase = getDb();
-      supabase.from("products").delete().eq("id", pId).then(({ error }: { error: any }) => { if (error) console.warn("Supabase deleteProduct:", error.message); });
-    }
-    triggerSync();
-  };
-
-  const toggleProductAvailability = (pId: string) => {
-    const updated = products.map((p) =>
-      p.id === pId ? { ...p, is_available: !p.is_available } : p
+  const upsertProductRemote = (p: Product) =>
+    runRemote(() =>
+      createClient().rpc("admin_upsert_product", {
+        p_product_id: p.id,
+        p_restaurant_id: RESTAURANT_ID,
+        p_category_id: p.category_id,
+        p_name: p.name,
+        p_slug: p.slug,
+        p_description: p.description ?? "",
+        p_price: p.price,
+        p_promotion_price: p.promotion_price ?? null,
+        p_image_url: p.image_url || null,
+        p_is_available: p.is_available ?? true,
+        p_is_promotion: p.is_promotion ?? false,
+      })
     );
-    setProducts(updated);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
-    const toggled = updated.find((p) => p.id === pId);
-    if (isSupabaseConfigured() && toggled) {
-      const supabase = getDb();
-      supabase.from("products").update({ is_available: toggled.is_available }).eq("id", pId).then(({ error }: { error: any }) => { if (error) console.warn("Supabase toggleAvailability:", error.message); });
-    }
-    triggerSync();
+
+  const addProduct = async (pData: Omit<Product, "id">): Promise<ActionResult> => {
+    const newProd: Product = { ...pData, id: generateUUID() };
+    setProducts((prev) => [...prev, newProd]);
+    return upsertProductRemote(newProd);
   };
 
+  const updateProduct = async (p: Product): Promise<ActionResult> => {
+    setProducts((prev) => prev.map((item) => (item.id === p.id ? p : item)));
+    return upsertProductRemote(p);
+  };
+
+  const deleteProduct = async (pId: string): Promise<ActionResult> => {
+    setProducts((prev) => prev.filter((item) => item.id !== pId));
+    return runRemote(() => createClient().rpc("admin_delete_product", { p_product_id: pId }));
+  };
+
+  // Basculement de la disponibilité (Épuisé / Disponible), autorisé à tout le personnel
+  const toggleProductAvailability = async (pId: string): Promise<ActionResult> => {
+    const current = products.find((p) => p.id === pId);
+    if (!current) return { ok: false, error: "Produit introuvable." };
+    const nextAvailable = !current.is_available;
+    setProducts((prev) => prev.map((p) => (p.id === pId ? { ...p, is_available: nextAvailable } : p)));
+    return runRemote(() =>
+      createClient().rpc("admin_toggle_product_availability", {
+        p_product_id: pId,
+        p_is_available: nextAvailable,
+      })
+    );
+  };
+
+  // Réinitialisation du menu de démonstration (sans effet sur la base Supabase)
   const resetToDefaults = () => {
+    if (useSupabase) return;
     setCategories(INITIAL_CATEGORIES);
     setVariations(INITIAL_VARIATIONS);
     setProducts(INITIAL_PRODUCTS);
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(INITIAL_CATEGORIES));
-    localStorage.setItem(STORAGE_KEYS.VARIATIONS, JSON.stringify(INITIAL_VARIATIONS));
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(INITIAL_PRODUCTS));
-    triggerSync();
   };
 
   return (
@@ -561,6 +585,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         variations,
         products,
         isHydrated,
+        dataSource: useSupabase ? "supabase" : "local",
+        loadError,
         addCategory,
         updateCategory,
         deleteCategory,
@@ -572,6 +598,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         deleteProduct,
         toggleProductAvailability,
         resetToDefaults,
+        reloadFromBackend: load,
       }}
     >
       {children}
@@ -586,5 +613,3 @@ export function useRestaurantData() {
   }
   return context;
 }
-
-

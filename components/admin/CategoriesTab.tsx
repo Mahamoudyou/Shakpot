@@ -8,8 +8,7 @@ import {
   Pencil, 
   Trash2, 
   FolderTree, 
-  X, 
-  Check, 
+  X,
   AlertCircle,
   Layers
 } from "lucide-react";
@@ -79,7 +78,7 @@ export function CategoriesTab({
   };
 
   // Soumission du formulaire
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!name.trim()) {
       setFormError("Le nom de la catégorie est obligatoire.");
@@ -310,10 +309,10 @@ export function CategoriesTab({
                 />
               </div>
 
-              {/* Ordre d'affichage */}
+              {/* Ordre d’affichage */}
               <div>
                 <label className="text-xs font-semibold text-foreground block mb-1.5">
-                  Ordre d'affichage
+                  Ordre d’affichage
                 </label>
                 <input
                   type="number"

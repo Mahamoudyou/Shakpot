@@ -45,6 +45,15 @@
   body {
     @apply bg-background text-foreground antialiased transition-colors duration-300;
   }
+  button,
+  a,
+  select,
+  input,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 @keyframes float {

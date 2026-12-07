@@ -1,45 +1,58 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { 
-  LayoutDashboard, 
-  Package, 
-  Settings, 
-  LogOut, 
-  Layers, 
-  Tag, 
+import {
+  LayoutDashboard,
+  Package,
+  Settings,
+  LogOut,
+  Layers,
+  Tag,
   UtensilsCrossed,
   Sparkles,
-  TrendingUp,
   Store,
-  Phone,
-  CheckCircle2
+  CheckCircle2,
+  AlertCircle,
+  ClipboardList,
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { createClient } from "@/lib/supabase/client";
-import { useRestaurantData } from "@/lib/context/RestaurantContext";
+import { useRestaurantData, ActionResult } from "@/lib/context/RestaurantContext";
+import { RESTAURANT_INFO, isSupabaseConfigured } from "@/lib/config";
+import { BRANCHES } from "@/data/deliveryZones";
 import { CategoriesTab } from "@/components/admin/CategoriesTab";
 import { VariationsTab } from "@/components/admin/VariationsTab";
 import { MenuTab } from "@/components/admin/MenuTab";
+import { OrdersTab } from "@/components/admin/OrdersTab";
+import { useAdminSession, canManageMenu } from "@/components/admin/AdminSession";
+
+type MainTab = "dashboard" | "orders" | "products" | "settings";
+type ProductSubTab = "categories" | "variations" | "menu";
+
+interface Toast {
+  message: string;
+  kind: "success" | "error";
+}
 
 export default function AdminDashboardPage() {
   const router = useRouter();
+  const session = useAdminSession();
+  const isMenuManager = canManageMenu(session?.role);
 
-  // Navigation Sidebar principale (Catégories a été supprimé comme demandé)
-  const [activeTab, setActiveTab] = useState<"dashboard" | "products" | "settings">("products");
+  const [activeTab, setActiveTab] = useState<MainTab>("orders");
+  const [productSubTab, setProductSubTab] = useState<ProductSubTab>(
+    isMenuManager ? "categories" : "menu"
+  );
 
-  // Trois onglets de la page Produits : "categories" | "variations" | "menu"
-  const [productSubTab, setProductSubTab] = useState<"categories" | "variations" | "menu">("categories");
+  // Notifications toast (succès ou erreur)
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Notifications toast de succès
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 3000);
+  const showToast = (message: string, kind: Toast["kind"] = "success") => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ message, kind });
+    toastTimer.current = setTimeout(() => setToast(null), kind === "error" ? 6000 : 3000);
   };
 
   // Source de données unifiée et synchronisée avec le site client
@@ -47,6 +60,7 @@ export default function AdminDashboardPage() {
     categories,
     variations,
     products,
+    loadError,
     addCategory,
     updateCategory,
     deleteCategory,
@@ -56,97 +70,125 @@ export default function AdminDashboardPage() {
     addProduct,
     updateProduct,
     deleteProduct,
+    toggleProductAvailability,
   } = useRestaurantData();
+
+  /** Affiche le résultat réel de l'opération (et non un succès présumé). */
+  const report = async (operation: Promise<ActionResult>, successMessage: string) => {
+    const result = await operation;
+    if (result.ok) {
+      showToast(successMessage);
+    } else {
+      showToast(result.error || "L'opération a échoué.", "error");
+    }
+  };
 
   // Déconnexion
   const handleLogout = async () => {
     try {
-      if (
-        process.env.NEXT_PUBLIC_SUPABASE_URL &&
-        !process.env.NEXT_PUBLIC_SUPABASE_URL.includes("votre-projet")
-      ) {
-        const supabase = createClient();
-        await supabase.auth.signOut();
+      if (isSupabaseConfigured()) {
+        await createClient().auth.signOut();
       }
-    } catch {}
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("shakpot_admin_user");
+    } finally {
+      router.replace("/admin/login");
+      router.refresh();
     }
-    router.push("/admin/login");
   };
 
-  // Navigation de la barre latérale (sans l'ancienne entrée 'Catégories')
-  const sidebarItems = [
+  const sidebarItems: { id: MainTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
+    { id: "orders", label: "Commandes", icon: ClipboardList },
     { id: "products", label: "Produits", icon: Package },
     { id: "settings", label: "Paramètres", icon: Settings },
   ];
 
-  // ==================== GESTION CATÉGORIES ====================
-  const handleAddCategory = (newCat: Omit<Category, "id">) => {
-    const created = addCategory(newCat);
-    showToast(`Catégorie « ${created.name} » créée avec succès !`);
-  };
+  const productSubTabs: { id: ProductSubTab; label: string; icon: typeof Layers; count: number }[] = [
+    ...(isMenuManager
+      ? [
+          { id: "categories" as const, label: "Catégories", icon: Layers, count: categories.length },
+          { id: "variations" as const, label: "Variations", icon: Tag, count: variations.length },
+        ]
+      : []),
+    { id: "menu", label: "Menu", icon: UtensilsCrossed, count: products.length },
+  ];
 
-  const handleUpdateCategory = (updatedCat: Category) => {
-    updateCategory(updatedCat);
-    showToast(`Catégorie « ${updatedCat.name} » mise à jour !`);
-  };
+  // ==================== GESTION CATÉGORIES ====================
+  const handleAddCategory = (newCat: Omit<Category, "id">) =>
+    void report(addCategory(newCat), `Catégorie « ${newCat.name} » créée avec succès !`);
+
+  const handleUpdateCategory = (updatedCat: Category) =>
+    void report(updateCategory(updatedCat), `Catégorie « ${updatedCat.name} » mise à jour !`);
 
   const handleDeleteCategory = (categoryId: string) => {
     const cat = categories.find((c) => c.id === categoryId);
-    deleteCategory(categoryId);
-    showToast(`Catégorie « ${cat?.name || ""} » supprimée.`);
+    void report(deleteCategory(categoryId), `Catégorie « ${cat?.name || ""} » supprimée.`);
   };
 
   // ==================== GESTION VARIATIONS ====================
-  const handleAddVariation = (newVar: Omit<VariationGroup, "id">) => {
-    const created = addVariation(newVar);
-    showToast(`Variante « ${created.title} » ajoutée avec succès !`);
-  };
+  const handleAddVariation = (newVar: Omit<VariationGroup, "id">) =>
+    void report(addVariation(newVar), `Variante « ${newVar.title} » ajoutée avec succès !`);
 
-  const handleUpdateVariation = (updatedVar: VariationGroup) => {
-    updateVariation(updatedVar);
-    showToast(`Variante « ${updatedVar.title} » mise à jour !`);
-  };
+  const handleUpdateVariation = (updatedVar: VariationGroup) =>
+    void report(updateVariation(updatedVar), `Variante « ${updatedVar.title} » mise à jour !`);
 
   const handleDeleteVariation = (variationId: string) => {
     const v = variations.find((item) => item.id === variationId);
-    deleteVariation(variationId);
-    showToast(`Variante « ${v?.title || ""} » supprimée.`);
+    void report(deleteVariation(variationId), `Variante « ${v?.title || ""} » supprimée.`);
   };
 
   // ==================== GESTION PRODUITS / MENU ====================
-  const handleAddProduct = (newProd: Omit<Product, "id">) => {
-    const created = addProduct(newProd);
-    showToast(`Plat « ${created.name} » ajouté au menu !`);
-  };
+  const handleAddProduct = (newProd: Omit<Product, "id">) =>
+    void report(addProduct(newProd), `Plat « ${newProd.name} » ajouté au menu !`);
 
-  const handleUpdateProduct = (updatedProd: Product) => {
-    updateProduct(updatedProd);
-    showToast(`Plat « ${updatedProd.name} » mis à jour !`);
-  };
+  const handleUpdateProduct = (updatedProd: Product) =>
+    void report(updateProduct(updatedProd), `Plat « ${updatedProd.name} » mis à jour !`);
 
   const handleDeleteProduct = (productId: string) => {
     const p = products.find((item) => item.id === productId);
-    deleteProduct(productId);
-    showToast(`Plat « ${p?.name || ""} » supprimé du menu.`);
+    void report(deleteProduct(productId), `Plat « ${p?.name || ""} » supprimé du menu.`);
+  };
+
+  const handleToggleAvailability = (productId: string) => {
+    const p = products.find((item) => item.id === productId);
+    const nextLabel = p?.is_available ? "épuisé" : "disponible";
+    void report(toggleProductAvailability(productId), `Plat « ${p?.name || ""} » marqué ${nextLabel}.`);
   };
 
   return (
     <div className="container mx-auto px-4 py-8">
-      
-      {/* Toast de confirmation en haut */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-emerald-600 text-white font-bold text-xs sm:text-sm shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
-          <CheckCircle2 className="w-5 h-5" />
-          <span>{toastMessage}</span>
+
+      {/* Toast de confirmation / d'erreur */}
+      {toast && (
+        <div
+          role={toast.kind === "error" ? "alert" : "status"}
+          className={`fixed bottom-6 right-6 z-50 max-w-sm flex items-start gap-2.5 px-4 py-3 rounded-2xl text-white font-bold text-xs sm:text-sm shadow-2xl animate-in slide-in-from-bottom-4 duration-200 ${
+            toast.kind === "error" ? "bg-rose-600" : "bg-emerald-600"
+          }`}
+        >
+          {toast.kind === "error" ? (
+            <AlertCircle className="w-5 h-5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+
+      {/* Base de données injoignable */}
+      {loadError && (
+        <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-sm flex items-start gap-2">
+          <AlertCircle className="w-5 h-5 shrink-0" />
+          <span>
+            La base de données est momentanément injoignable ({loadError}). Les données affichées
+            proviennent du dernier chargement réussi ; les modifications seront refusées tant que la
+            connexion n&apos;est pas rétablie.
+          </span>
         </div>
       )}
 
       <div className="flex flex-col md:flex-row gap-6">
-        
-        {/* Sidebar Administrative (Sans l'ancienne entrée Catégories) */}
+
+        {/* Sidebar Administrative */}
         <div className="w-full md:w-64 flex-shrink-0">
           <div className="bg-surface border border-border rounded-2xl p-4 space-y-2 sticky top-24 shadow-xs">
             <div className="px-4 pb-4 mb-2 border-b border-border">
@@ -154,12 +196,13 @@ export default function AdminDashboardPage() {
                 Menu Administration
               </p>
             </div>
-            
+
             <nav className="space-y-1">
               {sidebarItems.map((item) => (
                 <button
+                  type="button"
                   key={item.id}
-                  onClick={() => setActiveTab(item.id as "dashboard" | "products" | "settings")}
+                  onClick={() => setActiveTab(item.id)}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
                     activeTab === item.id
                       ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
@@ -171,10 +214,11 @@ export default function AdminDashboardPage() {
                 </button>
               ))}
             </nav>
-            
+
             <div className="pt-4 mt-4 border-t border-border">
-              <button 
-                onClick={handleLogout}
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
               >
                 <LogOut className="w-5 h-5" />
@@ -186,7 +230,7 @@ export default function AdminDashboardPage() {
 
         {/* Zone de contenu principale */}
         <div className="flex-1 space-y-6 min-w-0">
-          
+
           {/* ==================== VUE 1 : TABLEAU DE BORD (STATS) ==================== */}
           {activeTab === "dashboard" && (
             <div className="space-y-6 animate-in fade-in duration-200">
@@ -195,7 +239,7 @@ export default function AdminDashboardPage() {
                   Tableau de bord
                 </h1>
                 <p className="text-sm text-muted mt-0.5">
-                  Vue d'ensemble des activités et données du restaurant SHAKPOT.
+                  Vue d&apos;ensemble des activités et données du restaurant NAAN STOP.
                 </p>
               </div>
 
@@ -238,7 +282,7 @@ export default function AdminDashboardPage() {
                     </p>
                     <p className="text-3xl font-black text-foreground">{variations.length}</p>
                     <p className="text-[11px] text-muted font-semibold mt-1">
-                      Groupes d'options
+                      Groupes d&apos;options
                     </p>
                   </div>
                   <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center">
@@ -264,111 +308,71 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Raccourci vers la gestion */}
+              {/* Raccourcis */}
               <div className="p-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
                 <div>
                   <h3 className="text-lg font-black">
-                    Accéder à la gestion complète des Produits
+                    Suivre les commandes en temps réel
                   </h3>
                   <p className="text-xs sm:text-sm text-emerald-100 mt-1">
-                    Retrouvez vos 3 nouveaux espaces de gestion : Catégories, Variations et Menu.
+                    Les commandes passées sur le site apparaissent instantanément dans l&apos;onglet Commandes.
                   </p>
                 </div>
                 <button
-                  onClick={() => {
-                    setActiveTab("products");
-                    setProductSubTab("menu");
-                  }}
+                  type="button"
+                  onClick={() => setActiveTab("orders")}
                   className="px-5 py-2.5 rounded-xl bg-white text-emerald-800 font-bold text-sm shadow-md hover:bg-emerald-50 transition-colors shrink-0"
                 >
-                  Ouvrir le Menu →
+                  Voir les commandes →
                 </button>
               </div>
             </div>
           )}
 
-          {/* ==================== VUE 2 : PRODUITS (3 ONGLETS HORIZONTAUX) ==================== */}
+          {/* ==================== VUE 2 : COMMANDES ==================== */}
+          {activeTab === "orders" && <OrdersTab onNotify={showToast} />}
+
+          {/* ==================== VUE 3 : PRODUITS (ONGLETS HORIZONTAUX) ==================== */}
           {activeTab === "products" && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              
-              {/* Barre des 3 Onglets Horizontaux en haut (Catégories / Variations / Menu) */}
+
               <div className="bg-surface p-2 rounded-2xl border border-border shadow-xs">
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                  
-                  {/* Onglet 1 : Catégories */}
-                  <button
-                    type="button"
-                    onClick={() => setProductSubTab("categories")}
-                    className={`flex items-center gap-2.5 px-5 py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap shrink-0 ${
-                      productSubTab === "categories"
-                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                        : "text-muted hover:text-foreground hover:bg-surface-hover"
-                    }`}
-                  >
-                    <Layers className="w-4 h-4" />
-                    <span>Catégories</span>
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded-full font-extrabold ${
-                        productSubTab === "categories"
-                          ? "bg-white/25 text-white"
-                          : "bg-muted/15 text-muted"
+                  {productSubTabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setProductSubTab(tab.id)}
+                      className={`flex items-center gap-2.5 px-5 py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap shrink-0 ${
+                        productSubTab === tab.id
+                          ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+                          : "text-muted hover:text-foreground hover:bg-surface-hover"
                       }`}
                     >
-                      {categories.length}
-                    </span>
-                  </button>
-
-                  {/* Onglet 2 : Variations */}
-                  <button
-                    type="button"
-                    onClick={() => setProductSubTab("variations")}
-                    className={`flex items-center gap-2.5 px-5 py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap shrink-0 ${
-                      productSubTab === "variations"
-                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                        : "text-muted hover:text-foreground hover:bg-surface-hover"
-                    }`}
-                  >
-                    <Tag className="w-4 h-4" />
-                    <span>Variations</span>
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded-full font-extrabold ${
-                        productSubTab === "variations"
-                          ? "bg-white/25 text-white"
-                          : "bg-muted/15 text-muted"
-                      }`}
-                    >
-                      {variations.length}
-                    </span>
-                  </button>
-
-                  {/* Onglet 3 : Menu */}
-                  <button
-                    type="button"
-                    onClick={() => setProductSubTab("menu")}
-                    className={`flex items-center gap-2.5 px-5 py-3 rounded-xl font-bold text-sm transition-all whitespace-nowrap shrink-0 ${
-                      productSubTab === "menu"
-                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                        : "text-muted hover:text-foreground hover:bg-surface-hover"
-                    }`}
-                  >
-                    <UtensilsCrossed className="w-4 h-4" />
-                    <span>Menu</span>
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded-full font-extrabold ${
-                        productSubTab === "menu"
-                          ? "bg-white/25 text-white"
-                          : "bg-muted/15 text-muted"
-                      }`}
-                    >
-                      {products.length}
-                    </span>
-                  </button>
-
+                      <tab.icon className="w-4 h-4" />
+                      <span>{tab.label}</span>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full font-extrabold ${
+                          productSubTab === tab.id
+                            ? "bg-white/25 text-white"
+                            : "bg-muted/15 text-muted"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Contenu dynamique selon l'onglet actif (Sans rechargement de page) */}
-              {productSubTab === "categories" && (
+              {!isMenuManager && (
+                <p className="text-xs text-muted bg-surface p-3 rounded-xl border border-border">
+                  Rôle Staff : vous pouvez marquer les plats « En stock » / « Épuisé ». La modification du
+                  menu est réservée aux administrateurs.
+                </p>
+              )}
+
+              {isMenuManager && productSubTab === "categories" && (
                 <CategoriesTab
                   categories={categories}
                   products={products}
@@ -378,7 +382,7 @@ export default function AdminDashboardPage() {
                 />
               )}
 
-              {productSubTab === "variations" && (
+              {isMenuManager && productSubTab === "variations" && (
                 <VariationsTab
                   categories={categories}
                   variations={variations}
@@ -388,7 +392,7 @@ export default function AdminDashboardPage() {
                 />
               )}
 
-              {productSubTab === "menu" && (
+              {(productSubTab === "menu" || !isMenuManager) && (
                 <MenuTab
                   categories={categories}
                   products={products}
@@ -396,13 +400,15 @@ export default function AdminDashboardPage() {
                   onAddProduct={handleAddProduct}
                   onUpdateProduct={handleUpdateProduct}
                   onDeleteProduct={handleDeleteProduct}
+                  onToggleAvailability={handleToggleAvailability}
+                  readOnly={!isMenuManager}
                 />
               )}
 
             </div>
           )}
 
-          {/* ==================== VUE 3 : PARAMÈTRES ==================== */}
+          {/* ==================== VUE 4 : PARAMÈTRES ==================== */}
           {activeTab === "settings" && (
             <div className="space-y-6 animate-in fade-in duration-200">
               <div className="bg-surface p-6 rounded-2xl border border-border">
@@ -410,7 +416,7 @@ export default function AdminDashboardPage() {
                   Paramètres du Restaurant
                 </h1>
                 <p className="text-sm text-muted mt-0.5">
-                  Configuration générale de l'établissement SHAKPOT.
+                  Configuration générale de l&apos;établissement NAAN STOP.
                 </p>
               </div>
 
@@ -422,22 +428,42 @@ export default function AdminDashboardPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                   <div>
-                    <span className="text-xs text-muted block">Nom de l'établissement</span>
-                    <span className="font-bold text-foreground">SHAKPOT Fast-Food</span>
+                    <span className="text-xs text-muted block">Nom de l&apos;établissement</span>
+                    <span className="font-bold text-foreground">{RESTAURANT_INFO.fullName}</span>
                   </div>
                   <div>
-                    <span className="text-xs text-muted block">Numéro WhatsApp & Commandes</span>
-                    <span className="font-bold text-emerald-600 font-mono">+253 773 77 50 2</span>
+                    <span className="text-xs text-muted block">Numéro principal</span>
+                    <span className="font-bold text-emerald-600 font-mono">{RESTAURANT_INFO.mainPhoneDisplay}</span>
                   </div>
                   <div>
                     <span className="text-xs text-muted block">Localisation</span>
-                    <span className="font-bold text-foreground">Djibouti-ville</span>
+                    <span className="font-bold text-foreground">{RESTAURANT_INFO.city}</span>
                   </div>
                   <div>
                     <span className="text-xs text-muted block">Devise</span>
-                    <span className="font-bold text-foreground">Franc Djiboutien (FDJ)</span>
+                    <span className="font-bold text-foreground">{RESTAURANT_INFO.currencyLabel}</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="bg-surface p-6 rounded-2xl border border-border space-y-4">
+                <div className="flex items-center gap-3 pb-3 border-b border-border">
+                  <Store className="w-5 h-5 text-emerald-600" />
+                  <h3 className="font-bold text-foreground">Branches & numéros WhatsApp de commande</h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                  {BRANCHES.map((branch) => (
+                    <div key={branch.id}>
+                      <span className="text-xs text-muted block">{branch.name}</span>
+                      <span className="font-bold text-emerald-600 font-mono">{branch.displayPhone}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-muted">
+                  Ces informations sont définies dans <code>lib/config.ts</code> et{" "}
+                  <code>data/deliveryZones.ts</code> (et dans les tables <code>branches</code> /{" "}
+                  <code>delivery_zones</code> de Supabase pour les tarifs de livraison).
+                </p>
               </div>
             </div>
           )}

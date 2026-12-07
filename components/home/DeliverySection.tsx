@@ -1,15 +1,16 @@
 import Image from "next/image";
 import { PhoneCall, MessageCircle, Clock, Zap, MapPin } from "lucide-react";
+import { RESTAURANT_INFO, whatsappLink } from "@/lib/config";
 
 export function DeliverySection() {
-  // Numéro de téléphone de livraison Shakpot (format international Djibouti +253)
-  const deliveryPhoneNumber = "+25377377502";
-  const displayPhoneNumber = "+253 773 77 50 2";
+  // Numéro de téléphone de livraison Naan Stop (format international Djibouti +253)
+  const deliveryPhoneNumber = `+${RESTAURANT_INFO.mainPhone}`;
+  const displayPhoneNumber = RESTAURANT_INFO.mainPhoneDisplay;
 
-  const whatsappMessage = encodeURIComponent(
-    "Bonjour SHAKPOT ! Je souhaite passer une commande en livraison à Djibouti."
+  const whatsappUrl = whatsappLink(
+    RESTAURANT_INFO.mainPhone,
+    "Bonjour NAAN STOP ! Je souhaite passer une commande en livraison à Djibouti."
   );
-  const whatsappUrl = `https://wa.me/25377377502?text=${whatsappMessage}`;
 
   return (
     <section id="livraison" className="py-16 md:py-24 bg-background">
@@ -29,8 +30,9 @@ export function DeliverySection() {
               <div className="relative w-64 sm:w-72 md:w-80 aspect-[4/3] rounded-2xl overflow-hidden shadow-2xl border-4 border-white/20 transform hover:scale-105 transition-transform duration-500 bg-white/10 backdrop-blur-sm">
                 <Image
                   src="/images/delivery-scooter.jpg"
-                  alt="Livreur express Shakpot en scooter"
+                  alt="Livreur express Naan Stop en scooter"
                   fill
+                  sizes="(max-width: 768px) 100vw, 320px"
                   className="object-cover"
                 />
               </div>

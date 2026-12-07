@@ -9,9 +9,10 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
   const isAvailable = product.is_available !== false;
 
   return (
-    <div 
+    <button
+      type="button"
       onClick={() => onSelect && onSelect(product)}
-      className={`group bg-surface rounded-2xl overflow-hidden border transition-all duration-300 flex flex-col h-full relative cursor-pointer transform hover:-translate-y-1 ${
+      className={`group w-full text-left bg-surface rounded-2xl overflow-hidden border transition-all duration-300 flex flex-col h-full relative cursor-pointer touch-manipulation select-none active:scale-[0.98] md:hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
         isAvailable
           ? "border-border hover:border-primary-500/40 hover:shadow-xl"
           : "border-border/60 opacity-80 hover:border-rose-400/40"
@@ -20,25 +21,25 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
       
       {/* Badge Promotion */}
       {product.is_promotion && (
-        <div className="absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 bg-primary-600 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
+        <div className="pointer-events-none select-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 bg-primary-600 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
           Promo
         </div>
       )}
 
       {/* Badge Statut de stock */}
       {!isAvailable ? (
-        <div className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-rose-600 text-white text-[10px] sm:text-xs font-black px-2.5 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
+        <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-rose-600 text-white text-[10px] sm:text-xs font-black px-2.5 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
           <span>Rupture de stock</span>
         </div>
       ) : (
-        <div className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-emerald-600/90 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs backdrop-blur-xs flex items-center gap-1">
+        <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-emerald-600/90 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs backdrop-blur-xs flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
           <span>En stock</span>
         </div>
       )}
 
       {/* Image */}
-      <div className={`aspect-[4/3] bg-muted/20 relative flex items-center justify-center overflow-hidden ${
+      <div className={`pointer-events-none select-none w-full aspect-[4/3] bg-muted/20 relative flex items-center justify-center overflow-hidden ${
         !isAvailable ? "grayscale-[40%]" : ""
       }`}>
         {product.image_url ? (
@@ -46,15 +47,16 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           <img 
             src={product.image_url} 
             alt={product.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            draggable={false}
+            className="w-full h-full object-cover md:group-hover:scale-105 transition-transform duration-500"
           />
         ) : (
-          <span className="text-4xl group-hover:scale-110 transition-transform duration-500">🍔</span>
+          <span className="text-4xl md:group-hover:scale-110 transition-transform duration-500">🍔</span>
         )}
       </div>
 
       {/* Contenu */}
-      <div className="p-3.5 sm:p-5 flex flex-col flex-1">
+      <div className="p-3.5 sm:p-5 flex flex-col flex-1 w-full">
         <h3 className="text-sm sm:text-lg font-bold text-foreground mb-1 sm:mb-2 line-clamp-1 group-hover:text-primary-600 transition-colors">
           {product.name}
         </h3>
@@ -63,9 +65,9 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           {product.description}
         </p>
 
-        <div className="flex items-center justify-between mt-auto pt-2.5 sm:pt-4 border-t border-border">
+        <div className="flex items-center justify-between mt-auto pt-2.5 sm:pt-4 border-t border-border w-full">
           <div className="flex flex-col">
-            {product.promotion_price ? (
+            {product.is_promotion && product.promotion_price ? (
               <>
                 <span className="text-xs sm:text-sm text-muted line-through">
                   {product.price.toLocaleString("fr-FR")} FDJ
@@ -89,6 +91,6 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           </span>
         </div>
       </div>
-    </div>
+    </button>
   );
 }

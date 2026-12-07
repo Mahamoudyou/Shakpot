@@ -1,5 +1,5 @@
 -- ==============================================================================
--- SUITE DE TESTS DE SÉCURITÉ & DE VALIDATION : SHAKPOT V5.1
+-- SUITE DE TESTS DE SÉCURITÉ & DE VALIDATION : SHAKPOT V5.2
 -- À exécuter après l'application de supabase.sql pour valider chaque protection.
 -- ==============================================================================
 
@@ -17,12 +17,14 @@ DECLARE
   v_vo1 UUID := gen_random_uuid();
   v_vg2 UUID := gen_random_uuid();
   v_vo2 UUID := gen_random_uuid();
+  v_vg3 UUID := gen_random_uuid();
+  v_vo3 UUID := gen_random_uuid();
   v_order_result JSONB;
   v_order_id UUID;
   v_guest_token UUID;
 BEGIN
   RAISE NOTICE '==================================================';
-  RAISE NOTICE 'DÉBUT DES TESTS DE SÉCURITÉ SHAKPOT V5.1';
+  RAISE NOTICE 'DÉBUT DES TESTS DE SÉCURITÉ SHAKPOT V5.2';
   RAISE NOTICE '==================================================';
 
   -- ----------------------------------------------------------------------------
@@ -67,12 +69,12 @@ BEGIN
   -- Création de groupes et options de variation
   INSERT INTO public.variation_groups (id, restaurant_id, title, type, is_required, category_ids)
   VALUES 
-    (v_vg1, v_test_rest1, 'Sauce Resto 1', 'multiple_with_quantity', false, ARRAY[v_cat1::text]),
+    (v_vg1, v_test_rest1, 'Extras Resto 1', 'multiple_with_quantity', false, ARRAY[v_cat1::text]),
     (v_vg2, v_test_rest2, 'Format Resto 2', 'single', true, ARRAY[v_cat2::text]);
 
   INSERT INTO public.variation_options (id, variation_group_id, name, price_adjustment, price)
   VALUES 
-    (v_vo1, v_vg1, 'Sauce Maison R1', 100, 100),
+    (v_vo1, v_vg1, 'Fromage R1', 100, 100),
     (v_vo2, v_vg2, 'Taille Maxi R2', 300, 300);
 
   -- Assignation du propriétaire unique sur le restaurant de test B
@@ -144,7 +146,7 @@ BEGIN
   v_guest_token := (v_order_result ->> 'guest_token')::UUID;
 
   -- Vérification du total calculé côté serveur :
-  -- 1 burger = 600 FDJ + option sauce = 100 FDJ -> unitaire = 700 FDJ
+  -- 1 burger = 600 FDJ + option fromage = 100 FDJ -> unitaire = 700 FDJ
   -- Quantité = 2 -> sous-total = 1400 FDJ
   -- Mode sur_place -> frais de livraison = 0 FDJ -> Total attendu = 1400 FDJ
   IF (v_order_result ->> 'total')::INTEGER = 1400 THEN
@@ -156,24 +158,25 @@ BEGIN
   -- ----------------------------------------------------------------------------
   -- TEST 4 : Tarification serveur des frais de livraison
   -- ----------------------------------------------------------------------------
-  -- Le client demande une livraison pour Centre-Ville (tarif officiel = 300 FDJ)
+  -- Le client demande une livraison à Hodan (BALBALA 11, tarif officiel = 200 FDJ)
   -- et tente d'injecter des frais de 0 FDJ
   v_order_result := public.create_order_with_items(
     p_restaurant_id := v_test_rest1,
     p_customer_name := 'Test Livraison',
     p_customer_phone := '+253 77 11 22 33',
     p_mode := 'livraison',
-    p_delivery_zone := 'centre_ville',
+    p_delivery_zone := 'b11_hodan',
     p_delivery_address := 'Avenue 13, Immeuble 4',
     p_delivery_fee := 0, -- tentative de livraison gratuite frauduleuse
+    p_branch := 'balbala_11',
     p_items := jsonb_build_array(
       jsonb_build_object('product_id', v_prod1, 'quantity', 1)
     )
   );
 
-  -- 1 burger à 600 FDJ + frais de livraison Centre-Ville certifiés à 300 FDJ = 900 FDJ
-  IF (v_order_result ->> 'delivery_fee')::INTEGER = 300 AND (v_order_result ->> 'total')::INTEGER = 900 THEN
-    RAISE NOTICE '✅ [TEST 4 RÉUSSI] Frais de livraison certifiés côté serveur (300 FDJ appliqués).';
+  -- 1 burger à 600 FDJ + frais de livraison Hodan certifiés à 200 FDJ = 800 FDJ
+  IF (v_order_result ->> 'delivery_fee')::INTEGER = 200 AND (v_order_result ->> 'total')::INTEGER = 800 THEN
+    RAISE NOTICE '✅ [TEST 4 RÉUSSI] Frais de livraison certifiés côté serveur (200 FDJ appliqués).';
   ELSE
     RAISE EXCEPTION 'ÉCHEC TEST 4 : Frais de livraison non conformes : %', (v_order_result ->> 'delivery_fee');
   END IF;
@@ -234,11 +237,59 @@ BEGIN
   END;
 
   -- ----------------------------------------------------------------------------
+  -- TEST 8 : Les RPC d'administration refusent un appelant non authentifié
+  -- ----------------------------------------------------------------------------
+  BEGIN
+    PERFORM public.admin_delete_product(v_prod1);
+    RAISE EXCEPTION 'ÉCHEC TEST 8 : admin_delete_product a accepté un appelant non administrateur !';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%Accès refusé%' THEN
+      RAISE NOTICE '✅ [TEST 8 RÉUSSI] RPC admin_* bloquées sans session administrateur.';
+    ELSE
+      RAISE EXCEPTION 'ÉCHEC TEST 8 : Erreur inattendue : %', SQLERRM;
+    END IF;
+  END;
+
+  -- ----------------------------------------------------------------------------
+  -- TEST 9 : Règle des sauces (2 unités offertes, puis 50 FDJ l'unité)
+  -- ----------------------------------------------------------------------------
+  INSERT INTO public.variation_groups (id, restaurant_id, title, type, is_required, category_ids)
+  VALUES (v_vg3, v_test_rest1, 'SAUCES TEST', 'multiple_with_quantity', false, ARRAY[v_cat1::text]);
+  INSERT INTO public.variation_options (id, variation_group_id, name, price_adjustment, price)
+  VALUES (v_vo3, v_vg3, 'Sauce Test', 0, 0);
+
+  v_order_result := public.create_order_with_items(
+    p_restaurant_id := v_test_rest1,
+    p_customer_name := 'Test Sauces',
+    p_customer_phone := '+253 77 55 55 55',
+    p_mode := 'sur_place',
+    p_table_number := '3',
+    p_items := jsonb_build_array(
+      jsonb_build_object(
+        'product_id', v_prod1,
+        'quantity', 1,
+        'selected_options', jsonb_build_array(
+          jsonb_build_object('optionId', v_vo3, 'quantity', 4)
+        )
+      )
+    )
+  );
+
+  -- 600 FDJ + (4 - 2) × 50 FDJ = 700 FDJ
+  IF (v_order_result ->> 'total')::INTEGER = 700 THEN
+    RAISE NOTICE '✅ [TEST 9 RÉUSSI] Règle des sauces appliquée côté serveur (700 FDJ).';
+  ELSE
+    RAISE EXCEPTION 'ÉCHEC TEST 9 : Total erroné : % (attendu : 700 FDJ)', (v_order_result ->> 'total');
+  END IF;
+
+  -- ----------------------------------------------------------------------------
   -- NETTOYAGE : Suppression des données éphémères de test
   -- ----------------------------------------------------------------------------
-  DELETE FROM public.orders WHERE id = v_order_id;
-  DELETE FROM public.variation_options WHERE id IN (v_vo1, v_vo2);
-  DELETE FROM public.variation_groups WHERE id IN (v_vg1, v_vg2);
+  DELETE FROM public.orders
+  WHERE restaurant_id = v_test_rest1
+    AND customer_phone IN ('+253 77 99 99 99', '+253 77 11 22 33', '+253 77 55 55 55');
+  DELETE FROM public.variation_options WHERE id IN (v_vo1, v_vo2, v_vo3);
+  DELETE FROM public.variation_groups WHERE id IN (v_vg1, v_vg2, v_vg3);
   DELETE FROM public.products WHERE id IN (v_prod1, v_prod2);
   DELETE FROM public.categories WHERE id IN (v_cat1, v_cat2);
   DELETE FROM public.restaurants WHERE id = v_test_rest2;
@@ -248,6 +299,6 @@ BEGIN
   END IF;
 
   RAISE NOTICE '==================================================';
-  RAISE NOTICE 'TOUS LES TESTS DE SÉCURITÉ V5.1 ONT RÉUSSI ! 🎉';
+  RAISE NOTICE 'TOUS LES TESTS DE SÉCURITÉ V5.2 ONT RÉUSSI ! 🎉';
   RAISE NOTICE '==================================================';
 END $$;

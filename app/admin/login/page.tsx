@@ -6,6 +6,16 @@ import Link from "next/link";
 import { Lock, Mail, ArrowLeft } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+
+function translateAuthError(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("invalid login credentials")) return "Adresse e-mail ou mot de passe incorrect.";
+  if (m.includes("email not confirmed")) return "Votre adresse e-mail n'a pas encore été confirmée.";
+  if (m.includes("rate limit") || m.includes("too many")) return "Trop de tentatives. Réessayez dans quelques minutes.";
+  if (m.includes("fetch") || m.includes("network")) return "Connexion impossible. Vérifiez votre connexion internet.";
+  return message;
+}
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -13,83 +23,57 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const supabaseReady = isSupabaseConfigured();
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsLoading(true);
     setError(null);
 
-    // 1. Tenter la connexion avec Supabase Auth si configuré
-    try {
-      if (
-        process.env.NEXT_PUBLIC_SUPABASE_URL &&
-        !process.env.NEXT_PUBLIC_SUPABASE_URL.includes("votre-projet")
-      ) {
-        const supabase = createClient();
-        const { data, error: authError } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-
-        if (!authError && data?.user) {
-          const role =
-            data.user.user_metadata?.role === "staff" ||
-            data.user.app_metadata?.role === "staff"
-              ? "Staff"
-              : "Administrateur";
-          const name =
-            data.user.user_metadata?.full_name ||
-            data.user.user_metadata?.name ||
-            null;
-
-          localStorage.setItem(
-            "shakpot_admin_user",
-            JSON.stringify({
-              name,
-              email: data.user.email,
-              role,
-            })
-          );
-          setIsLoading(false);
-          router.push("/admin/dashboard");
-          return;
-        }
-      }
-    } catch {
-      // Ignorer si Supabase Auth n'est pas activé
+    if (!supabaseReady) {
+      setError("Supabase n'est pas configuré : la connexion à l'administration est impossible.");
+      return;
+    }
+    if (!email.trim() || !password) {
+      setError("Veuillez remplir tous les champs.");
+      return;
     }
 
-    // 2. Gestion de l'authentification du projet
-    setTimeout(() => {
-      setIsLoading(false);
-      if (email && password) {
-        const cleanEmail = email.trim();
-        const isStaff = cleanEmail.toLowerCase().includes("staff");
-        const role = isStaff ? "Staff" : "Administrateur";
-        
-        // Extraction du nom réel si disponible dans l'identifiant (ex: prenom.nom@... ou mohamed@...)
-        const namePart = cleanEmail.split("@")[0];
-        const formattedName =
-          namePart &&
-          !["admin", "administrator", "staff", "user"].includes(
-            namePart.toLowerCase()
-          )
-            ? namePart.charAt(0).toUpperCase() + namePart.slice(1)
-            : null;
+    setIsLoading(true);
+    try {
+      const supabase = createClient();
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-        localStorage.setItem(
-          "shakpot_admin_user",
-          JSON.stringify({
-            name: formattedName,
-            email: cleanEmail,
-            role,
-          })
-        );
-        router.push("/admin/dashboard");
-      } else {
-        setError("Veuillez remplir tous les champs.");
+      if (authError || !data.user) {
+        setError(translateAuthError(authError?.message || "Connexion refusée."));
+        return;
       }
-    }, 1000);
+
+      // Seuls les membres du personnel du restaurant peuvent accéder à l'administration
+      const { data: membership, error: staffError } = await supabase
+        .from("restaurant_staff")
+        .select("role")
+        .eq("restaurant_id", RESTAURANT_ID)
+        .eq("user_id", data.user.id)
+        .maybeSingle();
+
+      if (staffError || !membership) {
+        await supabase.auth.signOut();
+        setError(
+          "Ce compte n'est pas autorisé à accéder à l'administration de ce restaurant. Contactez le propriétaire."
+        );
+        return;
+      }
+
+      router.replace("/admin/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(translateAuthError(err instanceof Error ? err.message : "Erreur de connexion."));
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -114,7 +98,7 @@ export default function AdminLoginPage() {
           </div>
           <h1 className="text-2xl font-bold text-foreground">Accès Restreint</h1>
           <p className="text-sm text-muted mt-2">
-            Connectez-vous pour accéder à l'administration de SHAKPOT.
+            Connectez-vous pour accéder à l&apos;administration de NAAN STOP.
           </p>
         </div>
 
@@ -137,9 +121,10 @@ export default function AdminLoginPage() {
                 <input
                   type="email"
                   className="block w-full pl-10 pr-3 py-2 bg-surface border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary-500 transition-shadow"
-                  placeholder="admin@shakpot.dj"
+                  placeholder="votre-email@exemple.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="username"
                   required
                 />
               </div>
@@ -159,6 +144,7 @@ export default function AdminLoginPage() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
                   required
                 />
               </div>
@@ -172,12 +158,13 @@ export default function AdminLoginPage() {
               {isLoading ? "Connexion en cours..." : "Se connecter"}
             </button>
 
-            <div className="mt-4 text-center">
-              <p className="text-xs text-muted/70 italic">
-                Mode maquette : la connexion réelle avec Supabase Auth est désactivée.
-                Entrez n'importe quel email/mot de passe pour continuer.
-              </p>
-            </div>
+            {!supabaseReady && (
+              <div className="mt-4 text-center">
+                <p className="text-xs text-danger">
+                  Supabase n&apos;est pas configuré (fichier .env.local) : l&apos;administration est indisponible.
+                </p>
+              </div>
+            )}
           </form>
         </div>
       </div>

@@ -1,3 +1,6 @@
+// Types de la base Supabase SHAKPOT (schéma supabase.sql V5.2).
+// À maintenir synchronisés avec supabase.sql (ou à régénérer via `supabase gen types typescript`).
+
 export type Json =
   | string
   | number
@@ -5,6 +8,18 @@ export type Json =
   | null
   | { [key: string]: Json | undefined }
   | Json[]
+
+export type StaffRole = "owner" | "admin" | "staff"
+export type VariationType = "single" | "multiple_with_quantity"
+export type OrderModeDb = "sur_place" | "livraison" | "en_route" | "a_emporter"
+export type OrderStatus =
+  | "en_attente"
+  | "confirmee"
+  | "en_preparation"
+  | "prete"
+  | "en_livraison"
+  | "livree"
+  | "annulee"
 
 export interface Database {
   public: {
@@ -43,6 +58,82 @@ export interface Database {
           is_active?: boolean
           created_at?: string
         }
+        Relationships: []
+      }
+      branches: {
+        Row: {
+          id: string
+          restaurant_id: string
+          slug: string
+          name: string
+          whatsapp_phone: string
+          display_phone: string | null
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          restaurant_id: string
+          slug: string
+          name: string
+          whatsapp_phone: string
+          display_phone?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          restaurant_id?: string
+          slug?: string
+          name?: string
+          whatsapp_phone?: string
+          display_phone?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: []
+      }
+      delivery_zones: {
+        Row: {
+          id: string
+          restaurant_id: string
+          zone_slug: string
+          name: string
+          branch_slug: string | null
+          price: number
+          estimated_time: string | null
+          free_hour_start: number | null
+          free_hour_end: number | null
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          restaurant_id: string
+          zone_slug: string
+          name: string
+          branch_slug?: string | null
+          price: number
+          estimated_time?: string | null
+          free_hour_start?: number | null
+          free_hour_end?: number | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          restaurant_id?: string
+          zone_slug?: string
+          name?: string
+          branch_slug?: string | null
+          price?: number
+          estimated_time?: string | null
+          free_hour_start?: number | null
+          free_hour_end?: number | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: []
       }
       restaurant_domains: {
         Row: {
@@ -75,29 +166,31 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       restaurant_staff: {
         Row: {
           id: string
           restaurant_id: string
           user_id: string
-          role: "owner" | "admin" | "staff"
+          role: StaffRole
           created_at: string
         }
         Insert: {
           id?: string
           restaurant_id: string
           user_id: string
-          role?: "owner" | "admin" | "staff"
+          role?: StaffRole
           created_at?: string
         }
         Update: {
           id?: string
           restaurant_id?: string
           user_id?: string
-          role?: "owner" | "admin" | "staff"
+          role?: StaffRole
           created_at?: string
         }
+        Relationships: []
       }
       categories: {
         Row: {
@@ -130,6 +223,7 @@ export interface Database {
           is_active?: boolean
           created_at?: string
         }
+        Relationships: []
       }
       products: {
         Row: {
@@ -177,45 +271,51 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       variation_groups: {
         Row: {
           id: string
           restaurant_id: string
           title: string
-          type: "single" | "multiple_with_quantity"
+          type: VariationType
           is_required: boolean
           category_ids: string[]
+          sort_order: number
           created_at: string
         }
         Insert: {
           id?: string
           restaurant_id?: string
           title: string
-          type?: "single" | "multiple_with_quantity"
+          type?: VariationType
           is_required?: boolean
           category_ids?: string[]
+          sort_order?: number
           created_at?: string
         }
         Update: {
           id?: string
           restaurant_id?: string
           title?: string
-          type?: "single" | "multiple_with_quantity"
+          type?: VariationType
           is_required?: boolean
           category_ids?: string[]
+          sort_order?: number
           created_at?: string
         }
+        Relationships: []
       }
       variation_options: {
         Row: {
           id: string
           variation_group_id: string
-          group_id?: string | null
+          group_id: string | null
           name: string
           price_adjustment: number
           price: number
           base_price: number | null
+          sort_order: number
           created_at: string
         }
         Insert: {
@@ -226,6 +326,7 @@ export interface Database {
           price_adjustment?: number
           price?: number
           base_price?: number | null
+          sort_order?: number
           created_at?: string
         }
         Update: {
@@ -236,8 +337,18 @@ export interface Database {
           price_adjustment?: number
           price?: number
           base_price?: number | null
+          sort_order?: number
           created_at?: string
         }
+        Relationships: [
+          {
+            foreignKeyName: "variation_options_variation_group_id_fkey"
+            columns: ["variation_group_id"]
+            isOneToOne: false
+            referencedRelation: "variation_groups"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       orders: {
         Row: {
@@ -245,7 +356,7 @@ export interface Database {
           restaurant_id: string
           customer_name: string
           customer_phone: string
-          mode: "sur_place" | "livraison" | "en_route" | "a_emporter"
+          mode: OrderModeDb
           table_number: string | null
           delivery_zone: string | null
           delivery_address: string | null
@@ -255,16 +366,19 @@ export interface Database {
           total: number
           payment_method: string | null
           instructions: string | null
-          status: string
+          status: OrderStatus
           guest_token: string
+          branch_slug: string | null
+          branch_name: string | null
           created_at: string
+          updated_at: string | null
         }
         Insert: {
           id?: string
           restaurant_id?: string
           customer_name: string
           customer_phone: string
-          mode: "sur_place" | "livraison" | "en_route" | "a_emporter"
+          mode: OrderModeDb
           table_number?: string | null
           delivery_zone?: string | null
           delivery_address?: string | null
@@ -274,16 +388,19 @@ export interface Database {
           total: number
           payment_method?: string | null
           instructions?: string | null
-          status?: string
+          status?: OrderStatus
           guest_token?: string
+          branch_slug?: string | null
+          branch_name?: string | null
           created_at?: string
+          updated_at?: string | null
         }
         Update: {
           id?: string
           restaurant_id?: string
           customer_name?: string
           customer_phone?: string
-          mode?: "sur_place" | "livraison" | "en_route" | "a_emporter"
+          mode?: OrderModeDb
           table_number?: string | null
           delivery_zone?: string | null
           delivery_address?: string | null
@@ -293,10 +410,14 @@ export interface Database {
           total?: number
           payment_method?: string | null
           instructions?: string | null
-          status?: string
+          status?: OrderStatus
           guest_token?: string
+          branch_slug?: string | null
+          branch_name?: string | null
           created_at?: string
+          updated_at?: string | null
         }
+        Relationships: []
       }
       order_items: {
         Row: {
@@ -332,6 +453,15 @@ export interface Database {
           selected_options?: Json
           created_at?: string
         }
+        Relationships: [
+          {
+            foreignKeyName: "order_items_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
@@ -368,13 +498,14 @@ export interface Database {
           p_customer_phone: string
           p_mode: string
           p_items: Json
-          p_table_number?: string
-          p_delivery_zone?: string
-          p_delivery_address?: string
-          p_pickup_time?: string
-          p_delivery_fee?: number
+          p_table_number?: string | null
+          p_delivery_zone?: string | null
+          p_delivery_address?: string | null
+          p_pickup_time?: string | null
+          p_delivery_fee?: number | null
           p_payment_method?: string
-          p_instructions?: string
+          p_instructions?: string | null
+          p_branch?: string | null
         }
         Returns: Json
       }
@@ -402,6 +533,70 @@ export interface Database {
       resolve_restaurant_domain: {
         Args: {
           p_domain: string
+        }
+        Returns: Json
+      }
+      admin_toggle_product_availability: {
+        Args: {
+          p_product_id: string
+          p_is_available: boolean
+        }
+        Returns: Json
+      }
+      admin_upsert_product: {
+        Args: {
+          p_product_id: string
+          p_restaurant_id: string
+          p_category_id: string
+          p_name: string
+          p_slug: string
+          p_description: string
+          p_price: number
+          p_promotion_price?: number | null
+          p_image_url?: string | null
+          p_is_available?: boolean
+          p_is_promotion?: boolean
+        }
+        Returns: Json
+      }
+      admin_delete_product: {
+        Args: {
+          p_product_id: string
+        }
+        Returns: Json
+      }
+      admin_upsert_category: {
+        Args: {
+          p_category_id: string
+          p_restaurant_id: string
+          p_name: string
+          p_slug: string
+          p_display_order?: number
+          p_image_url?: string | null
+        }
+        Returns: Json
+      }
+      admin_delete_category: {
+        Args: {
+          p_category_id: string
+        }
+        Returns: Json
+      }
+      admin_upsert_variation_group: {
+        Args: {
+          p_group_id: string
+          p_restaurant_id: string
+          p_title: string
+          p_type: string
+          p_is_required: boolean
+          p_category_ids: string[]
+          p_options: Json
+        }
+        Returns: Json
+      }
+      admin_delete_variation_group: {
+        Args: {
+          p_group_id: string
         }
         Returns: Json
       }

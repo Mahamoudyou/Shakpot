@@ -85,7 +85,7 @@ export function Hero() {
               <div className="relative w-[115%] h-[115%] animate-float flex items-center justify-center drop-shadow-2xl">
                 <Image
                   src="/images/hero-burger.jpg"
-                  alt="Burger Gourmet Shakpot Signature"
+                  alt="Burger Gourmet Naan Stop Signature"
                   width={600}
                   height={600}
                   priority

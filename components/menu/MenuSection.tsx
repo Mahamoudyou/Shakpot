@@ -8,10 +8,13 @@ import { ProductCard } from "./ProductCard";
 import { ProductModal } from "./ProductModal";
 
 export function MenuSection() {
-  const { categories, products } = useRestaurantData();
+  const { categories, products, isHydrated, dataSource } = useRestaurantData();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+
+  // En mode Supabase, attendre les données réelles avant d'afficher le menu
+  const isLoadingMenu = dataSource === "supabase" && !isHydrated;
 
   // Trier les catégories selon l'ordre d'affichage (display_order)
   const sortedCategories = useMemo(() => {
@@ -29,7 +32,7 @@ export function MenuSection() {
       const searchLower = searchQuery.toLowerCase();
       const matchesSearch =
         product.name.toLowerCase().includes(searchLower) ||
-        product.description.toLowerCase().includes(searchLower);
+        (product.description || "").toLowerCase().includes(searchLower);
 
       return matchesCategory && matchesSearch;
     });
@@ -38,7 +41,7 @@ export function MenuSection() {
   return (
     <section id="menu" className="scroll-mt-16 py-16 md:py-24 bg-surface-hover">
       <div className="container mx-auto px-4">
-        
+
         {/* En-tête de section */}
         <div className="text-center mb-12">
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-4">
@@ -51,7 +54,7 @@ export function MenuSection() {
 
         {/* Outils de recherche et filtrage */}
         <div className="max-w-4xl mx-auto mb-12 space-y-6">
-          
+
           {/* Barre de recherche */}
           <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
@@ -70,8 +73,9 @@ export function MenuSection() {
           <div className="flex overflow-x-auto pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-hide gap-3">
             {/* Bouton Tous */}
             <button
+              type="button"
               onClick={() => setActiveCategory("all")}
-              className={`whitespace-nowrap px-6 py-2 rounded-full font-medium transition-colors border ${
+              className={`whitespace-nowrap shrink-0 px-6 py-2.5 rounded-full font-medium transition-colors border touch-manipulation select-none cursor-pointer ${
                 activeCategory === "all"
                   ? "bg-primary-600 text-white border-primary-600 shadow-md"
                   : "bg-surface text-muted border-border hover:bg-border/50"
@@ -83,9 +87,10 @@ export function MenuSection() {
             {/* Catégories dynamiques respectant le nouvel ordre d'affichage */}
             {sortedCategories.map((category) => (
               <button
+                type="button"
                 key={category.id}
                 onClick={() => setActiveCategory(category.id)}
-                className={`whitespace-nowrap px-6 py-2 rounded-full font-medium transition-colors border ${
+                className={`whitespace-nowrap shrink-0 px-6 py-2.5 rounded-full font-medium transition-colors border touch-manipulation select-none cursor-pointer ${
                   activeCategory === category.id
                     ? "bg-primary-600 text-white border-primary-600 shadow-md"
                     : "bg-surface text-muted border-border hover:bg-border/50"
@@ -98,12 +103,32 @@ export function MenuSection() {
         </div>
 
         {/* Grille des plats */}
-        {filteredProducts.length > 0 ? (
+        {isLoadingMenu ? (
+          <div
+            className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4"
+            aria-busy="true"
+            aria-label="Chargement du menu"
+          >
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="bg-surface rounded-2xl border border-border overflow-hidden animate-pulse"
+              >
+                <div className="aspect-[4/3] bg-muted/20" />
+                <div className="p-3.5 sm:p-5 space-y-2">
+                  <div className="h-4 rounded bg-muted/20 w-3/4" />
+                  <div className="h-3 rounded bg-muted/15 w-full" />
+                  <div className="h-3 rounded bg-muted/15 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : filteredProducts.length > 0 ? (
           <div className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4">
             {filteredProducts.map((product) => (
-              <ProductCard 
-                key={product.id} 
-                product={product} 
+              <ProductCard
+                key={product.id}
+                product={product}
                 onSelect={(p) => setSelectedProduct(p)}
               />
             ))}
@@ -115,9 +140,12 @@ export function MenuSection() {
               Aucun plat trouvé
             </h3>
             <p className="text-muted">
-              Nous n'avons pas trouvé de plat correspondant à votre recherche "{searchQuery}".
+              {searchQuery
+                ? <>Nous n’avons pas trouvé de plat correspondant à votre recherche « {searchQuery} ».</>
+                : <>Aucun plat n’est disponible dans cette catégorie pour le moment.</>}
             </p>
-            <button 
+            <button
+              type="button"
               onClick={() => {
                 setSearchQuery("");
                 setActiveCategory("all");
@@ -129,12 +157,15 @@ export function MenuSection() {
           </div>
         )}
 
-        {/* Modale Fiche Produit Interactive */}
-        <ProductModal 
-          product={selectedProduct} 
-          isOpen={!!selectedProduct} 
-          onClose={() => setSelectedProduct(null)} 
-        />
+        {/* Modale Fiche Produit Interactive (remontée à chaque produit pour repartir d'un état vierge) */}
+        {selectedProduct && (
+          <ProductModal
+            key={selectedProduct.id}
+            product={products.find((p) => p.id === selectedProduct.id) ?? selectedProduct}
+            isOpen
+            onClose={() => setSelectedProduct(null)}
+          />
+        )}
 
       </div>
     </section>

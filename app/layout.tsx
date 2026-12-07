@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
-import { Header } from "@/components/layout/Header";
-import { Footer } from "@/components/layout/Footer";
 import { CartProvider } from "@/lib/context/CartContext";
 import { RestaurantProvider } from "@/lib/context/RestaurantContext";
 import { AppShell } from "@/components/layout/AppShell";
@@ -14,8 +12,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "SHAKPOT — Fast-Food & Commande en ligne à Djibouti",
-  description: "Découvrez SHAKPOT, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.",
+  title: "NAAN STOP — Fast-Food & Commande en ligne à Djibouti",
+  description: "Découvrez NAAN STOP, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.",
 };
 
 export default function RootLayout({

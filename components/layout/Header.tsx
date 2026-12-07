@@ -21,7 +21,7 @@ export function Header() {
         {/* Logo Temporaire */}
         <Link href="/" className="flex items-center space-x-2">
           <span className="text-2xl font-bold text-primary-600 tracking-tighter">
-            SHAKPOT
+            NAAN STOP
           </span>
         </Link>
 
@@ -53,7 +53,8 @@ export function Header() {
 
           {/* Mobile Menu Toggle */}
           <button
-            className="md:hidden p-2 text-muted hover:text-foreground"
+            type="button"
+            className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 text-muted hover:text-foreground touch-manipulation select-none cursor-pointer"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             aria-label="Menu"
           >

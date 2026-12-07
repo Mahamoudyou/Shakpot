@@ -9,11 +9,8 @@ import {
   Trash2, 
   X, 
   AlertCircle, 
-  Filter, 
-  Package, 
-  Sparkles, 
-  CheckCircle2, 
-  XCircle,
+  Filter,
+  Package,
   Upload,
   ImageIcon,
   Loader2
@@ -28,6 +25,9 @@ interface MenuTabProps {
   onAddProduct: (product: Omit<Product, "id">) => void;
   onUpdateProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
+  onToggleAvailability: (productId: string) => void;
+  /** Lecture seule (rôle staff) : seule la disponibilité peut être modifiée. */
+  readOnly?: boolean;
 }
 
 export function MenuTab({
@@ -37,6 +37,8 @@ export function MenuTab({
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  onToggleAvailability,
+  readOnly = false,
 }: MenuTabProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
@@ -124,14 +126,11 @@ export function MenuTab({
 
   // Basculer la disponibilité en 1 clic
   const handleToggleAvailability = (product: Product) => {
-    onUpdateProduct({
-      ...product,
-      is_available: !product.is_available,
-    });
+    onToggleAvailability(product.id);
   };
 
   // Soumission
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!name.trim()) {
       setFormError("Le nom du plat est obligatoire.");
@@ -153,8 +152,8 @@ export function MenuTab({
       setIsUploading(true);
       const { url, error: uploadError } = await uploadProductImage(selectedImageFile, "products");
       setIsUploading(false);
-      if (uploadError && !url) {
-        setFormError(`Erreur lors de l'upload de l'image: ${uploadError}`);
+      if (uploadError || !url) {
+        setFormError(`Erreur lors de l'envoi de l'image : ${uploadError || "réponse vide"}`);
         return;
       }
       finalImageUrl = url;
@@ -256,13 +255,16 @@ export function MenuTab({
         </div>
 
         {/* Bouton "+ Ajouter un Item" (Vert, comme dans l'Image 3) */}
-        <button
-          onClick={handleOpenAdd}
-          className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition-all transform hover:-translate-y-0.5 active:translate-y-0 shrink-0"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          <span>Ajouter un Item</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition-all transform hover:-translate-y-0.5 active:translate-y-0 shrink-0"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            <span>Ajouter un Item</span>
+          </button>
+        )}
 
       </div>
 
@@ -345,8 +347,10 @@ export function MenuTab({
                     </button>
 
                     {/* Actions Crayon & Corbeille */}
+                    {!readOnly && (
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={() => handleOpenEdit(product)}
                         className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-600 hover:text-white transition-colors flex items-center justify-center shadow-xs"
                         title="Modifier le plat"
@@ -356,6 +360,7 @@ export function MenuTab({
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => setDeletingProduct(product)}
                         className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-500/20 hover:bg-rose-600 hover:text-white transition-colors flex items-center justify-center shadow-xs"
                         title="Supprimer le plat"
@@ -364,6 +369,7 @@ export function MenuTab({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    )}
 
                   </div>
                 </div>
@@ -527,7 +533,7 @@ export function MenuTab({
                             className="w-full py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs transition-colors"
                           >
                             <X className="w-4 h-4 stroke-[2.5]" />
-                            <span>Supprimer l'image</span>
+                            <span>Supprimer l’image</span>
                           </button>
                         </div>
                       </div>
@@ -636,8 +642,8 @@ export function MenuTab({
                       Variantes associées à ce produit
                     </p>
                     <p className="text-xs text-muted leading-relaxed">
-                      Les groupes de variantes (Sauces, Tailles, Suppléments, etc.) configurés dans l'onglet{" "}
-                      <strong className="text-emerald-600 font-semibold">Variations</strong> et assignés à cette catégorie s'appliqueront automatiquement à ce plat.
+                      Les groupes de variantes (Sauces, Tailles, Suppléments, etc.) configurés dans l’onglet{" "}
+                      <strong className="text-emerald-600 font-semibold">Variations</strong> et assignés à cette catégorie s’appliqueront automatiquement à ce plat.
                     </p>
                   </div>
 
@@ -656,14 +662,17 @@ export function MenuTab({
                             className="p-3.5 rounded-xl bg-surface border border-border space-y-2"
                           >
                             <div className="flex items-center justify-between">
-                              <span className="font-bold text-xs uppercase text-foreground">
-                                {v.title}
+                              <span className="font-bold text-xs uppercase text-foreground flex items-center gap-1.5">
+                                <span>{v.title}</span>
+                                {v.isRequired && (
+                                  <span
+                                    className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
+                                    title="Requis"
+                                    aria-label="Requis"
+                                  />
+                                )}
                               </span>
-                              {v.isRequired ? (
-                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                                  * Obligatoire
-                                </span>
-                              ) : (
+                              {!v.isRequired && (
                                 <span className="text-[10px] text-muted">Facultatif</span>
                               )}
                             </div>
@@ -682,7 +691,7 @@ export function MenuTab({
                         ))
                     ) : (
                       <p className="text-xs text-muted text-center py-6">
-                        Aucune variation assignée à cette catégorie pour le moment. Vous pouvez en créer dans l'onglet Variations.
+                        Aucune variation assignée à cette catégorie pour le moment. Vous pouvez en créer dans l’onglet Variations.
                       </p>
                     )}
                   </div>

@@ -41,6 +41,7 @@ export interface SelectedOption {
   name: string;
   price: number;
   quantity: number;
+  extraTotal?: number;
 }
 
 export interface CartItem {

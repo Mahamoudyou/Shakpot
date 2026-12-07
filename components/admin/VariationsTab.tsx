@@ -15,6 +15,14 @@ import {
   Filter
 } from "lucide-react";
 import { Category, VariationGroup, VariationOption } from "@/types";
+import { generateUUID } from "@/lib/uuid";
+
+interface OptionDraft {
+  id?: string;
+  name: string;
+  price: number;
+  basePrice: number;
+}
 
 interface VariationsTabProps {
   categories: Category[];
@@ -41,8 +49,10 @@ export function VariationsTab({
   const [isRequired, setIsRequired] = useState(false);
   const [type, setType] = useState<"single" | "multiple_with_quantity">("multiple_with_quantity");
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
-  const [optionsList, setOptionsList] = useState<{ name: string; price: number }[]>([
-    { name: "", price: 0 },
+  // id conservé pour les options existantes (stabilité des paniers et des commandes),
+  // basePrice : prix du plat imposé par l'option (choix unique, ex. type de burger)
+  const [optionsList, setOptionsList] = useState<OptionDraft[]>([
+    { name: "", price: 0, basePrice: 0 },
   ]);
   const [formError, setFormError] = useState("");
 
@@ -57,8 +67,8 @@ export function VariationsTab({
     setType("multiple_with_quantity");
     setSelectedCategoryIds(categories.length > 0 ? [categories[0].id] : []);
     setOptionsList([
-      { name: "", price: 0 },
-      { name: "", price: 0 },
+      { name: "", price: 0, basePrice: 0 },
+      { name: "", price: 0, basePrice: 0 },
     ]);
     setFormError("");
     setIsModalOpen(true);
@@ -73,8 +83,13 @@ export function VariationsTab({
     setSelectedCategoryIds(v.categoryIds || []);
     setOptionsList(
       v.options && v.options.length > 0
-        ? v.options.map((o) => ({ name: o.name, price: o.price || 0 }))
-        : [{ name: "", price: 0 }]
+        ? v.options.map((o) => ({
+            id: o.id,
+            name: o.name,
+            price: o.price || 0,
+            basePrice: o.basePrice || 0,
+          }))
+        : [{ name: "", price: 0, basePrice: 0 }]
     );
     setFormError("");
     setIsModalOpen(true);
@@ -92,20 +107,20 @@ export function VariationsTab({
   // Gestion des options dynamiques
   const handleOptionChange = (
     index: number,
-    field: "name" | "price",
+    field: "name" | "price" | "basePrice",
     value: string | number
   ) => {
-    const updated = [...optionsList];
-    if (field === "name") {
-      updated[index].name = String(value);
-    } else {
-      updated[index].price = Number(value) || 0;
-    }
-    setOptionsList(updated);
+    setOptionsList((prev) =>
+      prev.map((opt, i) => {
+        if (i !== index) return opt;
+        if (field === "name") return { ...opt, name: String(value) };
+        return { ...opt, [field]: Math.max(0, Number(value) || 0) };
+      })
+    );
   };
 
   const addOptionField = () => {
-    setOptionsList([...optionsList, { name: "", price: 0 }]);
+    setOptionsList([...optionsList, { name: "", price: 0, basePrice: 0 }]);
   };
 
   const removeOptionField = (index: number) => {
@@ -114,7 +129,7 @@ export function VariationsTab({
   };
 
   // Soumission
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!title.trim()) {
       setFormError("Veuillez renseigner le nom de la variante.");
@@ -123,10 +138,13 @@ export function VariationsTab({
 
     const validOptions: VariationOption[] = optionsList
       .filter((opt) => opt.name.trim().length > 0)
-      .map((opt, i) => ({
-        id: `opt_${Date.now()}_${i}`,
+      .map((opt) => ({
+        // L'identifiant existant est conservé ; un UUID est attribué aux nouvelles options
+        id: opt.id || generateUUID(),
         name: opt.name.trim(),
         price: Number(opt.price) || 0,
+        basePrice:
+          type === "single" && Number(opt.basePrice) > 0 ? Number(opt.basePrice) : undefined,
       }));
 
     if (validOptions.length === 0) {
@@ -290,9 +308,11 @@ export function VariationsTab({
                       </span>
 
                       {variation.isRequired ? (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-extrabold text-[10px] uppercase tracking-wider">
-                          * Obligatoire
-                        </span>
+                        <span
+                          className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0 ml-1"
+                          title="Champ requis"
+                          aria-label="Requis"
+                        />
                       ) : (
                         <span className="px-2 py-0.5 rounded-md bg-surface-hover border border-border text-muted font-bold text-[10px]">
                           Facultatif
@@ -331,7 +351,11 @@ export function VariationsTab({
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-500/25 text-emerald-800 dark:text-emerald-200 text-xs font-semibold"
                     >
                       <span>{opt.name}</span>
-                      {opt.price > 0 && (
+                      {opt.basePrice !== undefined && opt.basePrice > 0 ? (
+                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                          ({opt.basePrice.toLocaleString("fr-FR")} FDJ)
+                        </span>
+                      ) : opt.price > 0 && (
                         <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                           (+{opt.price.toLocaleString("fr-FR")} FDJ)
                         </span>
@@ -409,9 +433,10 @@ export function VariationsTab({
                 />
                 <label
                   htmlFor="variation-required-checkbox"
-                  className="text-xs font-bold text-foreground cursor-pointer select-none"
+                  className="text-xs font-bold text-foreground cursor-pointer select-none flex items-center gap-1.5"
                 >
-                  Obligatoire
+                  <span>Choix requis</span>
+                  <span className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
                 </label>
               </div>
 
@@ -479,6 +504,11 @@ export function VariationsTab({
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-foreground">
                     Options / Valeurs possibles *
+                    {type === "single" && (
+                      <span className="block text-[10px] font-normal text-muted">
+                        « +FDJ » = supplément · « =FDJ » = prix final du plat (optionnel)
+                      </span>
+                    )}
                   </label>
                   <button
                     type="button"
@@ -502,22 +532,44 @@ export function VariationsTab({
                         }
                         className="flex-1 px-3 py-2 rounded-xl border border-border bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
-                      <div className="relative w-28 shrink-0">
+                      <div className="relative w-24 shrink-0">
                         <input
                           type="number"
                           placeholder="0"
                           min="0"
                           step="50"
                           value={opt.price}
+                          title="Supplément ajouté au prix du plat"
+                          aria-label="Supplément"
                           onChange={(e) =>
                             handleOptionChange(index, "price", e.target.value)
                           }
                           className="w-full pr-8 pl-2.5 py-2 rounded-xl border border-border bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
                         />
                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted font-bold">
-                          FDJ
+                          +FDJ
                         </span>
                       </div>
+                      {type === "single" && (
+                        <div className="relative w-24 shrink-0">
+                          <input
+                            type="number"
+                            placeholder="Prix"
+                            min="0"
+                            step="50"
+                            value={opt.basePrice || ""}
+                            title="Prix final du plat lorsque cette option est choisie (remplace le prix de base). Laisser vide pour utiliser le supplément."
+                            aria-label="Prix du plat"
+                            onChange={(e) =>
+                              handleOptionChange(index, "basePrice", e.target.value)
+                            }
+                            className="w-full pr-8 pl-2.5 py-2 rounded-xl border border-amber-500/40 bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                          />
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted font-bold">
+                            =FDJ
+                          </span>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeOptionField(index)}

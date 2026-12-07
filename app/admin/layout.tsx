@@ -1,17 +1,18 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
+import { ShieldCheck, User, ArrowLeft, Loader2, LogOut, ShieldAlert } from "lucide-react";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { createClient } from "@/lib/supabase/client";
-import Link from "next/link";
-import { ShieldCheck, User, ArrowLeft } from "lucide-react";
+import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { AdminSessionProvider, AdminUser, ROLE_LABELS } from "@/components/admin/AdminSession";
 
-export interface AdminUser {
-  name: string | null;
-  email: string;
-  role: "Administrateur" | "Staff";
-}
+type SessionState =
+  | { status: "loading" }
+  | { status: "ready"; user: AdminUser }
+  | { status: "forbidden"; email: string | null; reason: string };
 
 export default function AdminLayout({
   children,
@@ -19,113 +20,173 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const isLoginPage = pathname === "/admin/login";
 
-  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [session, setSession] = useState<SessionState>({ status: "loading" });
 
   useEffect(() => {
-    const fetchUser = async () => {
-      // 1. Tenter de récupérer depuis Supabase Auth
-      try {
-        if (
-          process.env.NEXT_PUBLIC_SUPABASE_URL &&
-          !process.env.NEXT_PUBLIC_SUPABASE_URL.includes("votre-projet")
-        ) {
-          const supabase = createClient();
-          const { data: { user: sbUser } } = await supabase.auth.getUser();
-          if (sbUser && sbUser.email) {
-            const role =
-              sbUser.user_metadata?.role === "staff" ||
-              sbUser.app_metadata?.role === "staff"
-                ? "Staff"
-                : "Administrateur";
-            const name =
-              sbUser.user_metadata?.full_name ||
-              sbUser.user_metadata?.name ||
-              null;
-            setCurrentUser({
-              name,
-              email: sbUser.email,
-              role,
-            });
-            return;
-          }
-        }
-      } catch {
-        // Ignorer si Supabase Auth non joignable
+    if (isLoginPage) return;
+    let cancelled = false;
+
+    const fetchSession = async () => {
+      if (!isSupabaseConfigured()) {
+        router.replace("/admin/login");
+        return;
       }
 
-      // 2. Récupérer depuis la session d'authentification du projet
-      if (typeof window !== "undefined") {
-        const stored = localStorage.getItem("shakpot_admin_user");
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored);
-            if (parsed && parsed.email) {
-              setCurrentUser({
-                name: parsed.name || null,
-                email: parsed.email,
-                role: parsed.role === "Staff" ? "Staff" : "Administrateur",
-              });
-              return;
-            }
-          } catch {
-            // Ignorer si parse error
-          }
-        }
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.replace("/admin/login");
+        return;
       }
 
-      // 3. Utilisateur connecté par défaut dans le projet
-      setCurrentUser({
-        name: null,
-        email: "admin@shakpot.dj",
-        role: "Administrateur",
+      // Rôle réel lu dans la base (et non dans les métadonnées modifiables par l'utilisateur)
+      const { data: membership, error } = await supabase
+        .from("restaurant_staff")
+        .select("role")
+        .eq("restaurant_id", RESTAURANT_ID)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (cancelled) return;
+
+      if (error || !membership) {
+        setSession({
+          status: "forbidden",
+          email: user.email ?? null,
+          reason: error
+            ? `Impossible de vérifier vos droits : ${error.message}`
+            : "Ce compte n'est pas enregistré comme membre du personnel de ce restaurant.",
+        });
+        return;
+      }
+
+      const meta = user.user_metadata as { full_name?: string; name?: string } | undefined;
+      setSession({
+        status: "ready",
+        user: {
+          id: user.id,
+          email: user.email ?? "",
+          name: meta?.full_name || meta?.name || null,
+          role: membership.role,
+        },
       });
     };
 
-    fetchUser();
-  }, []);
+    void fetchSession();
+
+    // Déconnexion depuis un autre onglet / expiration de la session
+    const supabase = isSupabaseConfigured() ? createClient() : null;
+    const subscription = supabase?.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") router.replace("/admin/login");
+    }).data.subscription;
+
+    return () => {
+      cancelled = true;
+      subscription?.unsubscribe();
+    };
+  }, [isLoginPage, router]);
+
+  const handleSignOut = async () => {
+    if (isSupabaseConfigured()) {
+      await createClient().auth.signOut();
+    }
+    router.replace("/admin/login");
+    router.refresh();
+  };
 
   // Sur la page de connexion, ne pas afficher l'en-tête administratif secondaire
   if (isLoginPage) {
     return <>{children}</>;
   }
 
+  if (session.status === "loading") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface-hover">
+        <div className="flex items-center gap-3 text-muted text-sm font-semibold">
+          <Loader2 className="w-5 h-5 animate-spin text-primary-600" />
+          <span>Vérification de votre accès…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (session.status === "forbidden") {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-surface-hover">
+        <div className="w-full max-w-md bg-surface border border-border rounded-2xl shadow-xl p-8 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-full bg-danger/10 text-danger flex items-center justify-center">
+            <ShieldAlert className="w-7 h-7" />
+          </div>
+          <h1 className="text-xl font-bold text-foreground">Accès refusé</h1>
+          <p className="text-sm text-muted">{session.reason}</p>
+          {session.email && (
+            <p className="text-xs text-muted">
+              Connecté en tant que <strong className="text-foreground">{session.email}</strong>
+            </p>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2 justify-center pt-2">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-bold"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Se déconnecter</span>
+            </button>
+            <Link
+              href="/"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border text-sm font-semibold text-muted hover:text-foreground"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Retour au restaurant</span>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const currentUser = session.user;
+  const isAdminRole = currentUser.role !== "staff";
+
   // Sur le tableau de bord et les autres pages admin, afficher le 2ème header amélioré
   return (
-    <div className="min-h-screen flex flex-col bg-surface-hover">
-      {/* 2ème header : En-tête administratif amélioré (sans mot 'Admin' et avec identité connectée) */}
-      <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
-        <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          
-          {/* Logo Shakpot (sans le mot "Admin") */}
-          <Link href="/" className="flex items-center gap-2.5 group flex-shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-600 to-rose-700 flex items-center justify-center text-white font-black text-xs shadow-sm shadow-primary-600/30 group-hover:scale-105 transition-transform">
-              SP
-            </div>
-            <span className="text-xl font-black text-foreground tracking-tight group-hover:text-primary-600 transition-colors">
-              SHAKPOT
-            </span>
-          </Link>
+    <AdminSessionProvider value={currentUser}>
+      <div className="min-h-screen flex flex-col bg-surface-hover">
+        <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
+          <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-4">
 
-          {/* Section Droite : Identité connectée + Boutons d'action */}
-          <div className="flex items-center gap-3 sm:gap-4">
-            
-            {/* Bloc compact et moderne d'identité de l'utilisateur connecté */}
-            {currentUser && (
+            {/* Logo Naan Stop */}
+            <Link href="/" className="flex items-center gap-2.5 group flex-shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-600 to-rose-700 flex items-center justify-center text-white font-black text-xs shadow-sm shadow-primary-600/30 group-hover:scale-105 transition-transform">
+                SP
+              </div>
+              <span className="hidden sm:inline text-xl font-black text-foreground tracking-tight group-hover:text-primary-600 transition-colors">
+                NAAN STOP
+              </span>
+            </Link>
+
+            {/* Section Droite : Identité connectée + Boutons d'action */}
+            <div className="flex items-center gap-3 sm:gap-4">
+
+              {/* Identité de l'utilisateur connecté */}
               <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface border border-border shadow-xs">
-                {/* Avatar avec icône de rôle */}
                 <div className="w-8 h-8 rounded-lg bg-primary-500/10 dark:bg-primary-500/20 text-primary-600 dark:text-primary-400 flex items-center justify-center font-bold text-xs border border-primary-500/20 flex-shrink-0">
                   {currentUser.name ? (
                     currentUser.name.charAt(0).toUpperCase()
-                  ) : currentUser.role === "Administrateur" ? (
+                  ) : isAdminRole ? (
                     <ShieldCheck className="w-4 h-4" />
                   ) : (
                     <User className="w-4 h-4" />
                   )}
                 </div>
 
-                {/* Nom (si dispo), Email et Rôle */}
                 <div className="flex flex-col min-w-0">
                   <div className="flex items-center gap-1.5">
                     {currentUser.name && (
@@ -134,18 +195,18 @@ export default function AdminLayout({
                       </span>
                     )}
                     <span
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold tracking-wide ${
-                        currentUser.role === "Administrateur"
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide ${
+                        isAdminRole
                           ? "bg-primary-500/15 text-primary-700 dark:text-primary-300 border border-primary-500/30"
                           : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
                       }`}
                     >
-                      {currentUser.role === "Administrateur" ? (
+                      {isAdminRole ? (
                         <ShieldCheck className="w-2.5 h-2.5 flex-shrink-0" />
                       ) : (
                         <User className="w-2.5 h-2.5 flex-shrink-0" />
                       )}
-                      <span>{currentUser.role}</span>
+                      <span>{ROLE_LABELS[currentUser.role]}</span>
                     </span>
                   </div>
                   <span
@@ -156,28 +217,25 @@ export default function AdminLayout({
                   </span>
                 </div>
               </div>
-            )}
 
-            {/* Sélecteur de thème */}
-            <ThemeToggle />
-            
-            {/* Bouton de retour au restaurant */}
-            <Link 
-              href="/"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-muted hover:text-foreground hover:bg-surface-hover border border-transparent hover:border-border transition-all"
-              title="Retourner au restaurant"
-            >
-              <ArrowLeft className="w-4 h-4 text-primary-600 transition-transform group-hover:-translate-x-0.5" />
-              <span className="hidden sm:inline">Retour au restaurant</span>
-            </Link>
+              <ThemeToggle />
+
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-muted hover:text-foreground hover:bg-surface-hover border border-transparent hover:border-border transition-all"
+                title="Retourner au restaurant"
+              >
+                <ArrowLeft className="w-4 h-4 text-primary-600" />
+                <span className="hidden sm:inline">Retour au restaurant</span>
+              </Link>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Contenu principal admin (sans aucun footer administratif) */}
-      <main className="flex-1 flex flex-col p-4 md:p-8">
-        {children}
-      </main>
-    </div>
+        <main className="flex-1 flex flex-col p-4 md:p-8">
+          {children}
+        </main>
+      </div>
+    </AdminSessionProvider>
   );
 }

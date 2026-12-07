@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { CartItem, Product, SelectedOption } from "@/types";
+import { normalizeBranch, normalizeBranchId } from "@/data/deliveryZones";
 
 interface AddToCartPayload {
   product: Product;
@@ -14,9 +15,15 @@ interface AddToCartPayload {
   unitPrice: number;
 }
 
+interface AddToCartResult {
+  ok: boolean;
+  error?: string;
+}
+
 interface CartContextType {
   items: CartItem[];
-  addItem: (payload: AddToCartPayload) => void;
+  lockedBranch: { id: string; name: string } | null;
+  addItem: (payload: AddToCartPayload) => AddToCartResult;
   removeItem: (id: string) => void;
   updateQuantity: (id: string, delta: number) => void;
   clearCart: () => void;
@@ -30,6 +37,8 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 const STORAGE_KEY = "shakpot_cart";
+/** Posé juste avant l'ouverture de WhatsApp : au rechargement, le panier déjà envoyé est vidé. */
+export const ORDER_SENT_KEY = "shakpot_last_order_sent";
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
@@ -37,18 +46,31 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [isHydrated, setIsHydrated] = useState(false);
   const [lastAddedItemName, setLastAddedItemName] = useState<string | null>(null);
 
-  // Charger le panier depuis le localStorage
+  // Charger le panier depuis le localStorage (en ignorant un panier déjà envoyé).
+  // Le localStorage n'existe pas pendant le rendu serveur : la lecture doit se faire après le montage,
+  // d'où la mise à jour d'état dans cet effet (synchronisation unique avec un stockage externe).
   useEffect(() => {
+    let restored: CartItem[] = [];
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        setItems(JSON.parse(stored));
+      if (sessionStorage.getItem(ORDER_SENT_KEY) === "1") {
+        localStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(ORDER_SENT_KEY);
+      } else {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        const parsed: unknown = stored ? JSON.parse(stored) : null;
+        if (Array.isArray(parsed)) {
+          restored = (parsed as CartItem[]).map((it) => ({
+            ...it,
+            branch: it.branch ? normalizeBranch(it.branch) : { id: "balbala_11", name: "BALBALA 11" },
+          }));
+        }
       }
     } catch (e) {
       console.error("Erreur de chargement du panier :", e);
-    } finally {
-      setIsHydrated(true);
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydratation unique depuis localStorage
+    setItems(restored);
+    setIsHydrated(true);
   }, []);
 
   // Sauvegarder dans le localStorage à chaque changement
@@ -61,12 +83,32 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   }, [items, isHydrated]);
 
-  const addItem = (payload: AddToCartPayload) => {
+  // Branche verrouillée pour la commande en cours (dès le premier article)
+  const lockedBranch =
+    items.length > 0 && items[0]?.branch
+      ? normalizeBranch(items[0].branch)
+      : null;
+
+  const addItem = (payload: AddToCartPayload): AddToCartResult => {
+    const incomingBranch = normalizeBranch(payload.branch);
+
+    // Protection stricte : interdire tout mélange de branches dans un même panier
+    if (items.length > 0 && items[0]?.branch) {
+      const currentBranchId = normalizeBranchId(items[0].branch.id);
+      if (currentBranchId && currentBranchId !== incomingBranch.id) {
+        const currentBranchName = normalizeBranch(items[0].branch).name;
+        return {
+          ok: false,
+          error: `Tous les articles d'une même commande doivent provenir du même restaurant (${currentBranchName}). Veuillez d'abord supprimer la commande N°1 dans votre panier pour pouvoir modifier de restaurant.`,
+        };
+      }
+    }
+
     const newItem: CartItem = {
-      id: `${payload.product.id}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      id: `${payload.product.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       product: payload.product,
       quantity: payload.quantity,
-      branch: payload.branch,
+      branch: incomingBranch,
       selectedOptions: payload.selectedOptions,
       unitPrice: payload.unitPrice,
       totalPrice: payload.unitPrice * payload.quantity,
@@ -79,6 +121,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setTimeout(() => {
       setLastAddedItemName(null);
     }, 3000);
+
+    return { ok: true };
   };
 
   const removeItem = (id: string) => {
@@ -115,6 +159,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     <CartContext.Provider
       value={{
         items,
+        lockedBranch,
         addItem,
         removeItem,
         updateQuantity,

@@ -1,6 +1,17 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.1 (Production Ready : Protection Owners, Tarifs Frontend, Zero-Trust Storage)
+-- Version 5.2 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.2 :
+--   * RPC admin_* sécurisées (vérification is_restaurant_admin, plus aucun accès anon)
+--   * RPC de gestion des variations (groupes + options en une transaction)
+--   * Branches (EINGUELLA / BALBALA 11 / BALBALA NOC) et zones de livraison alignées sur le site
+--   * Règle des sauces et livraison gratuite horaire appliquées côté serveur
+--   * Produits épuisés visibles publiquement (affichés « Rupture de stock »)
+--   * Publication Realtime configurée
+--   * Seeds non destructifs : relancer le script n'écrase plus les modifications faites dans l'admin
+--
+-- Ce script est idempotent : il peut être exécuté plusieurs fois dans le SQL Editor de Supabase.
 -- ==============================================================================
 
 -- 1. EXTENSIONS SYSTÈME
@@ -34,7 +45,7 @@ VALUES (
   '00000000-0000-0000-0000-000000000001',
   'SHAKPOT',
   'shakpot',
-  '+253 773 77 50 2',
+  '+253 77 37 75 02',
   'FDJ',
   true
 )
@@ -42,6 +53,31 @@ ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   slug = EXCLUDED.slug,
   phone = EXCLUDED.phone;
+
+-- ==============================================================================
+-- 2 bis. TABLE DES BRANCHES (POINTS DE VENTE) — miroir de data/deliveryZones.ts
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.branches (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  restaurant_id UUID REFERENCES public.restaurants(id) ON DELETE CASCADE NOT NULL,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  whatsapp_phone TEXT NOT NULL,
+  display_phone TEXT,
+  is_active BOOLEAN DEFAULT true NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  CONSTRAINT unique_branch_slug_per_restaurant UNIQUE (restaurant_id, slug)
+);
+
+INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
+VALUES
+  ('00000000-0000-0000-0000-000000000001', 'einguella', 'EINGUELLA', '25377711448', '+253 77 71 14 48', true),
+  ('00000000-0000-0000-0000-000000000001', 'balbala_11', 'BALBALA 11', '25377028142', '+253 77 02 81 42', true),
+  ('00000000-0000-0000-0000-000000000001', 'balbala_noc', 'BALBALA NOC', '25377239952', '+253 77 23 99 52', true)
+ON CONFLICT (restaurant_id, slug) DO UPDATE SET
+  name = EXCLUDED.name,
+  whatsapp_phone = EXCLUDED.whatsapp_phone,
+  display_phone = EXCLUDED.display_phone;
 
 -- ==============================================================================
 -- 3. TABLE DES ZONES DE LIVRAISON OFFICIELLES (TARIFS CÔTÉ SERVEUR)
@@ -60,23 +96,60 @@ CREATE TABLE IF NOT EXISTS public.delivery_zones (
 
 ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS estimated_time TEXT;
 ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
+-- Branche qui dessert la zone (slug de public.branches)
+ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS branch_slug TEXT;
+-- Créneau de livraison gratuite (heures locales de Djibouti, borne de fin exclue). NULL = jamais gratuit.
+ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS free_hour_start INTEGER;
+ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS free_hour_end INTEGER;
 
--- Insertion idempotente des zones officielles de SHAKPOT (tarifs certifiés côté serveur)
-INSERT INTO public.delivery_zones (restaurant_id, zone_slug, name, price, estimated_time, is_active)
-VALUES 
-  ('00000000-0000-0000-0000-000000000001', 'centre_ville', 'Centre-Ville / Plateau / Einguella', 300, '20-30 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'heron_marabout', 'Héron / Marabout', 400, '25-35 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'haramous', 'Haramous', 500, '30-40 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'gabode', 'Gabode / Aéroport', 400, '25-35 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'boulaos', 'Boulaos / Stade', 350, '20-30 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'balbala_centre', 'Balbala (Carrefour / Cité Cheik Osman)', 500, '30-45 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'balbala_sud', 'Balbala Sud / Cheik Moussa', 600, '35-50 min', true),
-  ('00000000-0000-0000-0000-000000000001', 'pk12_doraleh', 'PK12 / Doraleh', 700, '40-55 min', true)
-ON CONFLICT (restaurant_id, zone_slug) 
-DO UPDATE SET 
+-- Zones officielles de SHAKPOT (identiques à data/deliveryZones.ts)
+INSERT INTO public.delivery_zones (restaurant_id, zone_slug, name, branch_slug, price, estimated_time, free_hour_start, free_hour_end, is_active)
+VALUES
+  -- BALBALA 11
+  ('00000000-0000-0000-0000-000000000001', 'b11_hayableh', 'Hayableh', 'balbala_11', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'b11_barwaqo1', 'Barwaqo 1', 'balbala_11', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'b11_hodan', 'Hodan', 'balbala_11', 200, '20-30 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'b11_pk12', 'PK12', 'balbala_11', 200, '30-40 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'b11_pk13', 'PK13', 'balbala_11', 200, '30-40 min', NULL, NULL, true),
+  -- BALBALA NOC
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_ancien', 'Balbala Ancien', 'balbala_noc', 200, '20-30 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_barwaqo2', 'Barwaqo 2', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_cheikh_moussa', 'Cheikh Moussa', 'balbala_noc', 200, '20-30 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_cheikh_osman', 'Cité Cheikh Osman', 'balbala_noc', 200, '20-30 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_vietnam', 'Vietnam', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_ambouli', 'Ambouli', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_stade', 'Cité du Stade', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_aviation', 'Aviation', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_haramous', 'Haramous', 'balbala_noc', 200, '30-40 min', NULL, NULL, true),
+  ('00000000-0000-0000-0000-000000000001', 'bnoc_gabode', 'Gabode', 'balbala_noc', 200, '25-35 min', NULL, NULL, true),
+  -- EINGUELLA (livraison gratuite de 11h00 à 15h00)
+  ('00000000-0000-0000-0000-000000000001', 'eng_saoudite', 'Cité Saoudite', 'einguella', 200, '20-30 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_rassdika', 'Commune Rassdika', 'einguella', 200, '20-30 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_boulaos', 'Commune Boulaos', 'einguella', 200, '20-30 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q1', 'Q1', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q2', 'Q2', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q3', 'Q3', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q4', 'Q4', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q5', 'Q5', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q6', 'Q6', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q7', 'Q7', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_q7bis', 'Q7 bis', 'einguella', 200, '15-25 min', 11, 15, true),
+  ('00000000-0000-0000-0000-000000000001', 'eng_fnp', 'FNP', 'einguella', 200, '20-30 min', 11, 15, true)
+ON CONFLICT (restaurant_id, zone_slug)
+DO UPDATE SET
   name = EXCLUDED.name,
+  branch_slug = EXCLUDED.branch_slug,
   price = EXCLUDED.price,
-  estimated_time = EXCLUDED.estimated_time;
+  estimated_time = EXCLUDED.estimated_time,
+  free_hour_start = EXCLUDED.free_hour_start,
+  free_hour_end = EXCLUDED.free_hour_end,
+  is_active = true;
+
+-- Désactivation des anciennes zones V5.1 qui ne correspondent plus au site
+UPDATE public.delivery_zones
+SET is_active = false
+WHERE restaurant_id = '00000000-0000-0000-0000-000000000001'
+  AND zone_slug IN ('centre_ville', 'heron_marabout', 'haramous', 'gabode', 'boulaos', 'balbala_centre', 'balbala_sud', 'pk12_doraleh');
 
 -- ==============================================================================
 -- 4. TABLE DES DOMAINES PERSONNALISÉS (SANS AUTO-VALIDATION)
@@ -449,6 +522,8 @@ CREATE TABLE IF NOT EXISTS public.variation_groups (
 
 ALTER TABLE public.variation_groups ADD COLUMN IF NOT EXISTS is_required BOOLEAN DEFAULT false;
 ALTER TABLE public.variation_groups ADD COLUMN IF NOT EXISTS category_ids TEXT[] DEFAULT '{}'::TEXT[];
+-- Ordre d'affichage des groupes dans la fiche produit
+ALTER TABLE public.variation_groups ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0 NOT NULL;
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -511,6 +586,8 @@ ALTER TABLE public.variation_options ADD COLUMN IF NOT EXISTS group_id UUID;
 ALTER TABLE public.variation_options ADD COLUMN IF NOT EXISTS price_adjustment INTEGER DEFAULT 0;
 ALTER TABLE public.variation_options ADD COLUMN IF NOT EXISTS price INTEGER DEFAULT 0;
 ALTER TABLE public.variation_options ADD COLUMN IF NOT EXISTS base_price INTEGER;
+-- Ordre d'affichage des options dans leur groupe
+ALTER TABLE public.variation_options ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0 NOT NULL;
 
 -- Rétrocompatibilité : synchronisation sans perte
 DO $$ BEGIN
@@ -545,6 +622,12 @@ CREATE TABLE IF NOT EXISTS public.orders (
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS pickup_time TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS guest_token UUID DEFAULT gen_random_uuid();
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_fee INTEGER DEFAULT 0;
+-- Branche (point de vente) qui prépare la commande
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS branch_slug TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS branch_name TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
+
+CREATE INDEX IF NOT EXISTS idx_orders_restaurant_created ON public.orders (restaurant_id, created_at DESC);
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -572,6 +655,9 @@ CREATE TABLE IF NOT EXISTS public.order_items (
 -- ==============================================================================
 -- 14. RPC ATOMIQUE DE COMMANDE (TARIFS SERVEUR, RECONSTRUCTION & ZERO-TRUST)
 -- ==============================================================================
+-- V5.2 : ajout du paramètre p_branch → suppression de l'ancienne signature pour éviter une surcharge ambiguë
+DROP FUNCTION IF EXISTS public.create_order_with_items(UUID, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT);
+
 CREATE OR REPLACE FUNCTION public.create_order_with_items(
   p_restaurant_id UUID,
   p_customer_name TEXT,
@@ -582,9 +668,10 @@ CREATE OR REPLACE FUNCTION public.create_order_with_items(
   p_delivery_zone TEXT DEFAULT NULL,
   p_delivery_address TEXT DEFAULT NULL,
   p_pickup_time TEXT DEFAULT NULL,
-  p_delivery_fee INTEGER DEFAULT NULL,
+  p_delivery_fee INTEGER DEFAULT NULL, -- ignoré : le tarif est toujours recalculé côté serveur
   p_payment_method TEXT DEFAULT 'waafi',
-  p_instructions TEXT DEFAULT NULL
+  p_instructions TEXT DEFAULT NULL,
+  p_branch TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -622,6 +709,14 @@ DECLARE
   v_seen_single_groups TEXT[];
   v_opt_qty INTEGER;
   v_computed_items JSONB := '[]'::JSONB;
+  v_branch_slug TEXT := NULL;
+  v_branch_name TEXT := NULL;
+  v_zone_branch TEXT;
+  v_free_start INTEGER;
+  v_free_end INTEGER;
+  v_local_hour INTEGER;
+  v_is_sauce_group BOOLEAN;
+  v_sauce_units INTEGER;
 BEGIN
   -- 1. Validation de l'activité du restaurant
   SELECT is_active INTO v_restaurant_active
@@ -668,6 +763,19 @@ BEGIN
     RAISE EXCEPTION 'Moyen de paiement « % » non reconnu ou non supporté.', p_payment_method;
   END IF;
 
+  -- 4 bis. Validation de la branche (point de vente) qui prépare la commande
+  IF coalesce(trim(p_branch), '') <> '' THEN
+    SELECT slug, name INTO v_branch_slug, v_branch_name
+    FROM public.branches
+    WHERE restaurant_id = p_restaurant_id
+      AND slug = lower(trim(p_branch))
+      AND is_active = true;
+
+    IF v_branch_slug IS NULL THEN
+      RAISE EXCEPTION 'La branche « % » est inconnue ou fermée.', p_branch;
+    END IF;
+  END IF;
+
   -- 5. Tarification stricte de la livraison (CÔTÉ SERVEUR)
   IF p_mode = 'livraison' THEN
     IF coalesce(trim(p_delivery_address), '') = '' THEN
@@ -679,21 +787,35 @@ BEGIN
     END IF;
 
     -- Recherche du tarif officiel dans la table delivery_zones
-    SELECT price, name INTO v_zone_price, v_zone_name
+    SELECT price, name, branch_slug, free_hour_start, free_hour_end
+    INTO v_zone_price, v_zone_name, v_zone_branch, v_free_start, v_free_end
     FROM public.delivery_zones
-    WHERE restaurant_id = p_restaurant_id 
+    WHERE restaurant_id = p_restaurant_id
       AND (
-        zone_slug = lower(trim(p_delivery_zone)) 
-        OR name ILIKE trim(p_delivery_zone)
+        zone_slug = lower(trim(p_delivery_zone))
         OR id::text = trim(p_delivery_zone)
       )
-      AND is_active = true;
+      AND is_active = true
+    LIMIT 1;
 
     IF v_zone_price IS NULL THEN
       RAISE EXCEPTION 'La zone de livraison « % » n''est pas desservie par ce restaurant.', p_delivery_zone;
     END IF;
 
+    -- La zone doit être desservie par la branche choisie
+    IF v_branch_slug IS NOT NULL AND v_zone_branch IS NOT NULL AND v_zone_branch <> v_branch_slug THEN
+      RAISE EXCEPTION 'La zone « % » n''est pas desservie par la branche %.', v_zone_name, v_branch_name;
+    END IF;
+
     v_final_delivery_fee := v_zone_price;
+
+    -- Livraison gratuite sur le créneau horaire de la zone (heure locale de Djibouti)
+    IF v_free_start IS NOT NULL AND v_free_end IS NOT NULL THEN
+      v_local_hour := EXTRACT(HOUR FROM (now() AT TIME ZONE 'Africa/Djibouti'))::INTEGER;
+      IF v_local_hour >= v_free_start AND v_local_hour < v_free_end THEN
+        v_final_delivery_fee := 0;
+      END IF;
+    END IF;
   ELSE
     -- Tout mode autre que livraison a STRICTEMENT 0 FDJ de frais
     v_final_delivery_fee := 0;
@@ -764,6 +886,7 @@ BEGIN
     v_sanitized_options := '[]'::JSONB;
     v_seen_options := '{}'::TEXT[];
     v_seen_single_groups := '{}'::TEXT[];
+    v_sauce_units := 0;
 
     IF v_selected_options IS NOT NULL AND jsonb_array_length(v_selected_options) > 0 THEN
       FOR v_option_obj IN SELECT * FROM jsonb_array_elements(v_selected_options)
@@ -835,9 +958,17 @@ BEGIN
             v_options_extra_total := v_options_extra_total + v_opt_price;
           END IF;
         ELSE
-          -- Borner les quantités des extras multiples entre 1 et 5
-          v_opt_qty := LEAST(GREATEST(coalesce((v_option_obj ->> 'quantity')::INTEGER, 1), 1), 5);
-          v_options_extra_total := v_options_extra_total + (v_opt_price * v_opt_qty);
+          -- Quantité des extras multiples bornée entre 1 et 20 (identique à ProductModal.tsx)
+          v_opt_qty := LEAST(GREATEST(coalesce((v_option_obj ->> 'quantity')::INTEGER, 1), 1), 20);
+          v_is_sauce_group := v_opt_record.group_title ILIKE '%sauce%';
+
+          IF v_is_sauce_group THEN
+            -- Règle des sauces : 2 unités offertes par article, puis 50 FDJ par unité (calculé après la boucle)
+            v_sauce_units := v_sauce_units + v_opt_qty;
+            v_opt_price := 0;
+          ELSE
+            v_options_extra_total := v_options_extra_total + (v_opt_price * v_opt_qty);
+          END IF;
         END IF;
 
         -- Reconstruction de l'option certifiée à partir des données officielles
@@ -851,6 +982,11 @@ BEGIN
           'quantity', v_opt_qty
         );
       END LOOP;
+    END IF;
+
+    -- Sauces au-delà des 2 premières unités : 50 FDJ l'unité
+    IF v_sauce_units > 2 THEN
+      v_options_extra_total := v_options_extra_total + (v_sauce_units - 2) * 50;
     END IF;
 
     -- 8. Vérification des groupes de variation obligatoires (isRequired = true)
@@ -909,11 +1045,13 @@ BEGIN
     payment_method,
     instructions,
     status,
-    guest_token
+    guest_token,
+    branch_slug,
+    branch_name
   ) VALUES (
     v_order_id,
     p_restaurant_id,
-    coalesce(trim(p_customer_name), 'Client'),
+    coalesce(nullif(trim(p_customer_name), ''), 'Client'),
     trim(p_customer_phone),
     p_mode,
     trim(p_table_number),
@@ -926,7 +1064,9 @@ BEGIN
     v_clean_payment,
     trim(p_instructions),
     'en_attente',
-    v_guest_token
+    v_guest_token,
+    v_branch_slug,
+    v_branch_name
   );
 
   -- 10. INSERTION ENSUITE DANS ORDER_ITEMS (CLEF ÉTRANGÈRE RESPECTÉE)
@@ -959,6 +1099,10 @@ BEGIN
     'subtotal', v_subtotal,
     'delivery_fee', v_final_delivery_fee,
     'total', v_total,
+    'branch', v_branch_slug,
+    'branch_name', v_branch_name,
+    'delivery_zone', v_zone_name,
+    'items', v_computed_items,
     'status', 'en_attente',
     'created_at', timezone('utc'::text, now())
   );
@@ -1136,6 +1280,7 @@ GRANT EXECUTE ON FUNCTION public.can_manage_storage_object TO authenticated, ser
 
 -- Activation RLS sur toutes les tables
 ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.branches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.delivery_zones ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_domains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_staff ENABLE ROW LEVEL SECURITY;
@@ -1152,8 +1297,8 @@ DECLARE
   r RECORD;
   t TEXT;
   tbls TEXT[] := ARRAY[
-    'restaurants', 'delivery_zones', 'restaurant_domains', 'restaurant_staff', 
-    'categories', 'products', 'variation_groups', 'variation_options', 
+    'restaurants', 'branches', 'delivery_zones', 'restaurant_domains', 'restaurant_staff',
+    'categories', 'products', 'variation_groups', 'variation_options',
     'orders', 'order_items'
   ];
 BEGIN
@@ -1171,6 +1316,14 @@ CREATE POLICY "Public restaurants read" ON public.restaurants
 CREATE POLICY "Admins manage restaurants" ON public.restaurants
   FOR ALL USING (public.is_restaurant_admin(id))
   WITH CHECK (public.is_restaurant_admin(id));
+
+-- A bis. BRANCHES
+CREATE POLICY "Public branches read" ON public.branches
+  FOR SELECT USING (is_active = true OR public.is_restaurant_member(restaurant_id));
+
+CREATE POLICY "Admins manage branches" ON public.branches
+  FOR ALL USING (public.is_restaurant_admin(restaurant_id))
+  WITH CHECK (public.is_restaurant_admin(restaurant_id));
 
 -- B. ZONES DE LIVRAISON
 CREATE POLICY "Public delivery_zones read" ON public.delivery_zones
@@ -1231,11 +1384,12 @@ CREATE POLICY "Admins delete categories" ON public.categories
   FOR DELETE USING (public.is_restaurant_admin(restaurant_id));
 
 -- F. PRODUITS
+-- Les produits épuisés (is_available = false) restent lisibles : le site les affiche « Rupture de stock »
+-- et la commande d'un produit épuisé est refusée par create_order_with_items.
 CREATE POLICY "Public products read" ON public.products
   FOR SELECT USING (
     (
-      is_available = true 
-      AND EXISTS (
+      EXISTS (
         SELECT 1 FROM public.categories c 
         WHERE c.id = products.category_id AND c.is_active = true
       )
@@ -1377,3 +1531,620 @@ CREATE POLICY "Admins delete Restaurant Media" ON storage.objects
     bucket_id = 'restaurant-media'
     AND public.can_manage_storage_object(name, ARRAY['owner', 'admin'])
   );
+
+-- ==============================================================================
+-- 20. FONCTIONS RPC D'ADMINISTRATION (SÉCURISÉES V5.2)
+-- Toutes ces fonctions vérifient que l'appelant est administrateur (owner/admin) du
+-- restaurant concerné. Elles ne sont PLUS exécutables par le rôle anon.
+-- ==============================================================================
+
+-- Disponibilité d'un produit : autorisée à tout membre du personnel (owner/admin/staff)
+CREATE OR REPLACE FUNCTION public.admin_toggle_product_availability(
+  p_product_id UUID,
+  p_is_available BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant_id UUID;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant_id FROM public.products WHERE id = p_product_id;
+
+  IF v_restaurant_id IS NULL THEN
+    RAISE EXCEPTION 'Produit introuvable.';
+  END IF;
+
+  IF NOT public.is_restaurant_member(v_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : vous n''êtes pas membre du personnel de ce restaurant.' USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.products
+  SET is_available = p_is_available,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_product_id;
+
+  RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'is_available', p_is_available);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_toggle_product_availability FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_toggle_product_availability TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_upsert_product(
+  p_product_id UUID,
+  p_restaurant_id UUID,
+  p_category_id UUID,
+  p_name TEXT,
+  p_slug TEXT,
+  p_description TEXT,
+  p_price INTEGER,
+  p_promotion_price INTEGER DEFAULT NULL,
+  p_image_url TEXT DEFAULT NULL,
+  p_is_available BOOLEAN DEFAULT true,
+  p_is_promotion BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_existing_restaurant UUID;
+  v_slug TEXT;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT restaurant_id INTO v_existing_restaurant FROM public.products WHERE id = p_product_id;
+  IF v_existing_restaurant IS NOT NULL AND v_existing_restaurant <> p_restaurant_id THEN
+    RAISE EXCEPTION 'Accès refusé : ce produit appartient à un autre restaurant.' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.categories WHERE id = p_category_id AND restaurant_id = p_restaurant_id) THEN
+    RAISE EXCEPTION 'Catégorie invalide pour ce restaurant.';
+  END IF;
+
+  IF coalesce(trim(p_name), '') = '' THEN
+    RAISE EXCEPTION 'Le nom du produit est obligatoire.';
+  END IF;
+
+  IF p_price IS NULL OR p_price < 0 OR (p_promotion_price IS NOT NULL AND p_promotion_price < 0) THEN
+    RAISE EXCEPTION 'Prix invalide.';
+  END IF;
+
+  -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
+  v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
+  IF EXISTS (
+    SELECT 1 FROM public.products
+    WHERE restaurant_id = p_restaurant_id AND slug = v_slug AND id <> p_product_id
+  ) THEN
+    v_slug := v_slug || '-' || substr(p_product_id::text, 1, 6);
+  END IF;
+
+  INSERT INTO public.products (
+    id, restaurant_id, category_id, name, slug, description,
+    price, promotion_price, image_url, is_available, is_promotion, updated_at
+  ) VALUES (
+    p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
+    p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
+    timezone('utc'::text, now())
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    category_id = EXCLUDED.category_id,
+    name = EXCLUDED.name,
+    slug = EXCLUDED.slug,
+    description = EXCLUDED.description,
+    price = EXCLUDED.price,
+    promotion_price = EXCLUDED.promotion_price,
+    image_url = EXCLUDED.image_url,
+    is_available = EXCLUDED.is_available,
+    is_promotion = EXCLUDED.is_promotion,
+    updated_at = timezone('utc'::text, now());
+
+  RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_upsert_product FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_upsert_product TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_product(p_product_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant_id UUID;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant_id FROM public.products WHERE id = p_product_id;
+
+  IF v_restaurant_id IS NULL THEN
+    RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'already_deleted', true);
+  END IF;
+
+  IF NOT public.is_restaurant_admin(v_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  DELETE FROM public.products WHERE id = p_product_id;
+  RETURN jsonb_build_object('success', true, 'product_id', p_product_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_product FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_delete_product TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_upsert_category(
+  p_category_id UUID,
+  p_restaurant_id UUID,
+  p_name TEXT,
+  p_slug TEXT,
+  p_display_order INTEGER DEFAULT 0,
+  p_image_url TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_existing_restaurant UUID;
+  v_slug TEXT;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT restaurant_id INTO v_existing_restaurant FROM public.categories WHERE id = p_category_id;
+  IF v_existing_restaurant IS NOT NULL AND v_existing_restaurant <> p_restaurant_id THEN
+    RAISE EXCEPTION 'Accès refusé : cette catégorie appartient à un autre restaurant.' USING ERRCODE = '42501';
+  END IF;
+
+  IF coalesce(trim(p_name), '') = '' THEN
+    RAISE EXCEPTION 'Le nom de la catégorie est obligatoire.';
+  END IF;
+
+  v_slug := coalesce(nullif(trim(p_slug), ''), 'categorie');
+  IF EXISTS (
+    SELECT 1 FROM public.categories
+    WHERE restaurant_id = p_restaurant_id AND slug = v_slug AND id <> p_category_id
+  ) THEN
+    v_slug := v_slug || '-' || substr(p_category_id::text, 1, 6);
+  END IF;
+
+  INSERT INTO public.categories (
+    id, restaurant_id, name, slug, display_order, image_url, is_active
+  ) VALUES (
+    p_category_id, p_restaurant_id, trim(p_name), v_slug, coalesce(p_display_order, 0),
+    nullif(trim(coalesce(p_image_url, '')), ''), true
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    slug = EXCLUDED.slug,
+    display_order = EXCLUDED.display_order,
+    image_url = EXCLUDED.image_url;
+
+  RETURN jsonb_build_object('success', true, 'category_id', p_category_id, 'slug', v_slug);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_upsert_category FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_upsert_category TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_category(p_category_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant_id UUID;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant_id FROM public.categories WHERE id = p_category_id;
+
+  IF v_restaurant_id IS NULL THEN
+    RETURN jsonb_build_object('success', true, 'category_id', p_category_id, 'already_deleted', true);
+  END IF;
+
+  IF NOT public.is_restaurant_admin(v_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  -- Protection : on ne supprime pas une catégorie qui contient encore des plats
+  -- (la clé étrangère supprimerait les plats en cascade).
+  IF EXISTS (SELECT 1 FROM public.products WHERE category_id = p_category_id) THEN
+    RAISE EXCEPTION 'Cette catégorie contient encore des plats. Déplacez-les ou supprimez-les avant de supprimer la catégorie.';
+  END IF;
+
+  -- Retrait de la catégorie des groupes de variations qui la référencent
+  UPDATE public.variation_groups
+  SET category_ids = array_remove(category_ids, p_category_id::text)
+  WHERE restaurant_id = v_restaurant_id AND p_category_id::text = ANY(category_ids);
+
+  DELETE FROM public.categories WHERE id = p_category_id;
+  RETURN jsonb_build_object('success', true, 'category_id', p_category_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_category FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_delete_category TO authenticated, service_role;
+
+-- Création / mise à jour d'un groupe de variations ET de toutes ses options (transaction unique)
+-- p_options : tableau JSON [{ "id": uuid, "name": text, "price": int, "basePrice": int|null }, ...]
+CREATE OR REPLACE FUNCTION public.admin_upsert_variation_group(
+  p_group_id UUID,
+  p_restaurant_id UUID,
+  p_title TEXT,
+  p_type TEXT,
+  p_is_required BOOLEAN,
+  p_category_ids TEXT[],
+  p_options JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_existing_restaurant UUID;
+  v_opt JSONB;
+  v_opt_id UUID;
+  v_opt_name TEXT;
+  v_opt_price INTEGER;
+  v_opt_base INTEGER;
+  v_keep UUID[] := '{}'::UUID[];
+  v_index INTEGER := 0;
+  v_sort_order INTEGER;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT restaurant_id INTO v_existing_restaurant FROM public.variation_groups WHERE id = p_group_id;
+  IF v_existing_restaurant IS NOT NULL AND v_existing_restaurant <> p_restaurant_id THEN
+    RAISE EXCEPTION 'Accès refusé : ce groupe appartient à un autre restaurant.' USING ERRCODE = '42501';
+  END IF;
+
+  IF coalesce(trim(p_title), '') = '' THEN
+    RAISE EXCEPTION 'Le nom du groupe de variations est obligatoire.';
+  END IF;
+
+  IF p_type NOT IN ('single', 'multiple_with_quantity') THEN
+    RAISE EXCEPTION 'Type de variation invalide : %', p_type;
+  END IF;
+
+  IF p_options IS NULL OR jsonb_typeof(p_options) <> 'array' OR jsonb_array_length(p_options) = 0 THEN
+    RAISE EXCEPTION 'Au moins une option est requise.';
+  END IF;
+
+  IF jsonb_array_length(p_options) > 100 THEN
+    RAISE EXCEPTION 'Nombre d''options excessif (maximum 100).';
+  END IF;
+
+  -- Nouveau groupe : placé à la fin de la liste
+  IF v_existing_restaurant IS NULL THEN
+    SELECT coalesce(max(sort_order), 0) + 1 INTO v_sort_order
+    FROM public.variation_groups WHERE restaurant_id = p_restaurant_id;
+  END IF;
+
+  INSERT INTO public.variation_groups (id, restaurant_id, title, type, is_required, category_ids, sort_order)
+  VALUES (
+    p_group_id, p_restaurant_id, trim(p_title), p_type, coalesce(p_is_required, false),
+    coalesce(p_category_ids, '{}'::TEXT[]), coalesce(v_sort_order, 0)
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    title = EXCLUDED.title,
+    type = EXCLUDED.type,
+    is_required = EXCLUDED.is_required,
+    category_ids = EXCLUDED.category_ids;
+
+  FOR v_opt IN SELECT * FROM jsonb_array_elements(p_options)
+  LOOP
+    v_index := v_index + 1;
+    v_opt_name := trim(coalesce(v_opt ->> 'name', ''));
+    IF v_opt_name = '' THEN
+      RAISE EXCEPTION 'Chaque option doit avoir un nom.';
+    END IF;
+
+    IF (v_opt ->> 'id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+      v_opt_id := (v_opt ->> 'id')::UUID;
+    ELSE
+      v_opt_id := gen_random_uuid();
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM public.variation_options WHERE id = v_opt_id AND variation_group_id <> p_group_id
+    ) THEN
+      RAISE EXCEPTION 'L''option « % » appartient déjà à un autre groupe.', v_opt_name;
+    END IF;
+
+    v_opt_price := GREATEST(coalesce((v_opt ->> 'price')::INTEGER, 0), 0);
+    v_opt_base := nullif(GREATEST(coalesce((v_opt ->> 'basePrice')::INTEGER, 0), 0), 0);
+    IF p_type <> 'single' THEN
+      v_opt_base := NULL; -- le prix de base ne s'applique qu'aux choix uniques
+    END IF;
+
+    INSERT INTO public.variation_options (
+      id, variation_group_id, group_id, name, price_adjustment, price, base_price, sort_order
+    ) VALUES (
+      v_opt_id, p_group_id, p_group_id, v_opt_name, v_opt_price, v_opt_price, v_opt_base, v_index
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      name = EXCLUDED.name,
+      price_adjustment = EXCLUDED.price_adjustment,
+      price = EXCLUDED.price,
+      base_price = EXCLUDED.base_price,
+      sort_order = EXCLUDED.sort_order;
+
+    v_keep := array_append(v_keep, v_opt_id);
+  END LOOP;
+
+  -- Suppression des options retirées dans l'administration
+  DELETE FROM public.variation_options
+  WHERE variation_group_id = p_group_id AND NOT (id = ANY(v_keep));
+
+  RETURN jsonb_build_object('success', true, 'group_id', p_group_id, 'options_count', array_length(v_keep, 1));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_upsert_variation_group FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_upsert_variation_group TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_variation_group(p_group_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant_id UUID;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant_id FROM public.variation_groups WHERE id = p_group_id;
+
+  IF v_restaurant_id IS NULL THEN
+    RETURN jsonb_build_object('success', true, 'group_id', p_group_id, 'already_deleted', true);
+  END IF;
+
+  IF NOT public.is_restaurant_admin(v_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  -- Les options sont supprimées en cascade (ON DELETE CASCADE)
+  DELETE FROM public.variation_groups WHERE id = p_group_id;
+  RETURN jsonb_build_object('success', true, 'group_id', p_group_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_variation_group FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_delete_variation_group TO authenticated, service_role;
+
+-- ==============================================================================
+-- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)
+-- ==============================================================================
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    FOREACH t IN ARRAY ARRAY['categories', 'products', 'variation_groups', 'variation_options', 'orders'] LOOP
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t
+      ) THEN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+      END IF;
+    END LOOP;
+  ELSE
+    RAISE WARNING 'Publication supabase_realtime introuvable : activez Realtime dans le tableau de bord Supabase.';
+  END IF;
+END $$;
+
+-- ==============================================================================
+-- 21. SEED DU MENU OFFICIEL SHAKPOT (SYNCHRONISATION MULTI-TENANT)
+-- Non destructif : les lignes déjà présentes ne sont PAS écrasées (ON CONFLICT DO NOTHING),
+-- afin de préserver les modifications faites depuis l'administration.
+-- ==============================================================================
+
+-- Catégories officielles
+INSERT INTO public.categories (id, restaurant_id, name, slug, display_order, is_active)
+VALUES
+  ('a0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'Burgers', 'burgers', 1, true),
+  ('a0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Tacos', 'tacos', 2, true),
+  ('a0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'Sandwichs', 'sandwichs', 3, true),
+  ('a0000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'Boissons', 'boissons', 4, true)
+ON CONFLICT (id) DO NOTHING;
+
+-- Produits officiels
+INSERT INTO public.products (id, restaurant_id, category_id, name, slug, description, price, promotion_price, image_url, is_available, is_promotion)
+VALUES
+  (
+    'b0000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000001',
+    'Classic Cheeseburger',
+    'classic-cheeseburger',
+    'Steak haché de bœuf, double cheddar fondu, salade, tomate, sauce maison.',
+    600,
+    NULL,
+    '/images/hero-burger.jpg',
+    true,
+    false
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000002',
+    '00000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000002',
+    'Tacos Maxi Viande',
+    'tacos-maxi-viande',
+    'Poulet mariné, viande hachée, frites, sauce fromagère onctueuse.',
+    1800,
+    1600,
+    '/images/tacos-maxi.jpg',
+    true,
+    true
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000003',
+    '00000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000001',
+    'Chicken Burger',
+    'chicken-burger',
+    'Poulet pané croustillant, cheddar, salade, mayonnaise.',
+    500,
+    NULL,
+    '/images/hero-burger.jpg',
+    true,
+    false
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000004',
+    '00000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000003',
+    'Sandwich Kefta',
+    'sandwich-kefta',
+    'Pain baguette, kefta grillée, oignons, frites, sauce au choix.',
+    1000,
+    NULL,
+    '/images/sandwich-kefta.jpg',
+    true,
+    false
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000005',
+    '00000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000004',
+    'Coca-Cola',
+    'coca-cola',
+    'Canette 33cl bien fraîche, servie avec glaçons et citron.',
+    300,
+    NULL,
+    '/images/coca-cola.jpg',
+    true,
+    false
+  )
+ON CONFLICT (id) DO NOTHING;
+
+-- Groupes de variations (seul l'ordre d'affichage est initialisé s'il ne l'a jamais été)
+INSERT INTO public.variation_groups (id, restaurant_id, title, type, is_required, category_ids, sort_order)
+VALUES
+  (
+    'c0000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000001',
+    'TYPES DE BURGER',
+    'single',
+    true,
+    ARRAY['a0000000-0000-0000-0000-000000000001'],
+    1
+  ),
+  (
+    'c0000000-0000-0000-0000-000000000004',
+    '00000000-0000-0000-0000-000000000001',
+    'FORMAT DU TACOS',
+    'single',
+    true,
+    ARRAY['a0000000-0000-0000-0000-000000000002'],
+    2
+  ),
+  (
+    'c0000000-0000-0000-0000-000000000005',
+    '00000000-0000-0000-0000-000000000001',
+    'TYPE DE PAIN',
+    'single',
+    true,
+    ARRAY['a0000000-0000-0000-0000-000000000003'],
+    3
+  ),
+  (
+    'c0000000-0000-0000-0000-000000000002',
+    '00000000-0000-0000-0000-000000000001',
+    'SAUCES',
+    'multiple_with_quantity',
+    false,
+    ARRAY[
+      'a0000000-0000-0000-0000-000000000001',
+      'a0000000-0000-0000-0000-000000000002',
+      'a0000000-0000-0000-0000-000000000003'
+    ],
+    4
+  ),
+  (
+    'c0000000-0000-0000-0000-000000000003',
+    '00000000-0000-0000-0000-000000000001',
+    'EXTRAS ET SUPPLÉMENTS',
+    'multiple_with_quantity',
+    false,
+    ARRAY[
+      'a0000000-0000-0000-0000-000000000001',
+      'a0000000-0000-0000-0000-000000000002'
+    ],
+    5
+  )
+ON CONFLICT (id) DO UPDATE SET
+  sort_order = EXCLUDED.sort_order
+WHERE public.variation_groups.sort_order = 0;
+
+-- Options de variations (seul l'ordre d'affichage est initialisé s'il ne l'a jamais été)
+INSERT INTO public.variation_options (id, variation_group_id, group_id, name, price_adjustment, price, base_price, sort_order)
+VALUES
+  -- Types de Burger
+  ('d0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Chicken', 0, 0, 500, 1),
+  ('d0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Beef burger', 100, 100, 600, 2),
+  ('d0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Zinger', 200, 200, 700, 3),
+  ('d0000000-0000-0000-0000-000000000004', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Double chicken', 400, 400, 900, 4),
+  ('d0000000-0000-0000-0000-000000000005', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Double beef', 400, 400, 900, 5),
+  ('d0000000-0000-0000-0000-000000000006', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001', 'Double Zinger', 500, 500, 1000, 6),
+
+  -- Sauces
+  ('d0000000-0000-0000-0000-000000000011', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Algérienne', 0, 0, NULL, 1),
+  ('d0000000-0000-0000-0000-000000000012', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Samouraï', 0, 0, NULL, 2),
+  ('d0000000-0000-0000-0000-000000000013', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Barbecue', 0, 0, NULL, 3),
+  ('d0000000-0000-0000-0000-000000000014', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Andalouse', 0, 0, NULL, 4),
+  ('d0000000-0000-0000-0000-000000000015', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Fromagère', 0, 0, NULL, 5),
+  ('d0000000-0000-0000-0000-000000000016', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Sauce Shakpot', 0, 0, NULL, 6),
+  ('d0000000-0000-0000-0000-000000000017', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Mayonnaise', 0, 0, NULL, 7),
+  ('d0000000-0000-0000-0000-000000000018', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000002', 'Ketchup', 0, 0, NULL, 8),
+
+  -- Extras et Suppléments
+  ('d0000000-0000-0000-0000-000000000021', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Double Cheddar fondu', 200, 200, NULL, 1),
+  ('d0000000-0000-0000-0000-000000000022', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Frites croustillantes', 300, 300, NULL, 2),
+  ('d0000000-0000-0000-0000-000000000023', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Oignons caramélisés', 150, 150, NULL, 3),
+  ('d0000000-0000-0000-0000-000000000024', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Jalapeños piments', 100, 100, NULL, 4),
+  ('d0000000-0000-0000-0000-000000000025', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Gratiné Cheddar au four', 250, 250, NULL, 5),
+  ('d0000000-0000-0000-0000-000000000026', 'c0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000003', 'Canette fraîche 33cl', 300, 300, NULL, 6),
+
+  -- Formats Tacos
+  ('d0000000-0000-0000-0000-000000000031', 'c0000000-0000-0000-0000-000000000004', 'c0000000-0000-0000-0000-000000000004', 'Format Simple (L)', 0, 0, 1500, 1),
+  ('d0000000-0000-0000-0000-000000000032', 'c0000000-0000-0000-0000-000000000004', 'c0000000-0000-0000-0000-000000000004', 'Format Maxi (XL)', 300, 300, 1800, 2),
+  ('d0000000-0000-0000-0000-000000000033', 'c0000000-0000-0000-0000-000000000004', 'c0000000-0000-0000-0000-000000000004', 'Format Giga (XXL)', 700, 700, 2200, 3),
+
+  -- Type de Pain
+  ('d0000000-0000-0000-0000-000000000041', 'c0000000-0000-0000-0000-000000000005', 'c0000000-0000-0000-0000-000000000005', 'Pain Baguette traditionnel', 0, 0, 1000, 1),
+  ('d0000000-0000-0000-0000-000000000042', 'c0000000-0000-0000-0000-000000000005', 'c0000000-0000-0000-0000-000000000005', 'Galette Tortilla', 0, 0, 1000, 2)
+ON CONFLICT (id) DO UPDATE SET
+  sort_order = EXCLUDED.sort_order
+WHERE public.variation_options.sort_order = 0;
+
+-- ==============================================================================
+-- 22. CRÉATION DU PREMIER ADMINISTRATEUR (À FAIRE UNE SEULE FOIS)
+-- ==============================================================================
+-- 1) Supabase > Authentication > Users > « Add user » : créez votre compte (email + mot de passe,
+--    cochez « Auto Confirm User »).
+-- 2) Exécutez ensuite dans le SQL Editor (en remplaçant l'email) :
+--
+--    SELECT public.register_restaurant_owner(
+--      (SELECT id FROM auth.users WHERE email = 'votre-email@exemple.com'),
+--      '00000000-0000-0000-0000-000000000001'
+--    );
+--
+-- 3) Pour ajouter un employé (rôle « staff » ou « admin »), un propriétaire peut exécuter :
+--
+--    INSERT INTO public.restaurant_staff (restaurant_id, user_id, role)
+--    VALUES ('00000000-0000-0000-0000-000000000001',
+--            (SELECT id FROM auth.users WHERE email = 'employe@exemple.com'), 'staff');
+-- ==============================================================================
+
