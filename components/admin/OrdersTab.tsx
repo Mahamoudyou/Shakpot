@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAdminCurrency } from "@/lib/i18n/useI18n";
 import {
   RefreshCw,
   Phone,
@@ -83,6 +84,7 @@ interface OrdersTabProps {
 }
 
 export function OrdersTab({ onNotify }: OrdersTabProps) {
+  const { price } = useAdminCurrency();
   const [orders, setOrders] = useState<OrderWithItems[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -327,7 +329,7 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                           )}
                         </div>
                         <span className="shrink-0 font-mono text-muted">
-                          {item.total_price.toLocaleString("fr-FR")} FDJ
+                          {price(item.total_price)}
                         </span>
                       </li>
                     );
@@ -337,10 +339,10 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-border pt-3">
                   <div className="text-xs text-muted">
                     {order.delivery_fee > 0 && (
-                      <span className="block">Livraison : {order.delivery_fee.toLocaleString("fr-FR")} FDJ</span>
+                      <span className="block">Livraison : {price(order.delivery_fee)}</span>
                     )}
                     <span className="text-sm font-black text-foreground">
-                      Total : {order.total.toLocaleString("fr-FR")} FDJ
+                      Total : {price(order.total)}
                     </span>
                     {order.payment_method && (
                       <span className="ml-2 uppercase text-[10px] font-bold">({order.payment_method})</span>

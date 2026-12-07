@@ -32,7 +32,7 @@ Sans Supabase configuré, le site client fonctionne avec les données de démons
 
 ## 3. Base de données Supabase
 
-1. Ouvrir **Supabase → SQL Editor** et exécuter tout le fichier [`supabase.sql`](supabase.sql) (V5.2).
+1. Ouvrir **Supabase → SQL Editor** et exécuter tout le fichier [`supabase.sql`](supabase.sql) (V5.4).
    Le script est ré-exécutable : les données du menu ne sont pas écrasées (`ON CONFLICT DO NOTHING`).
 2. (Optionnel) [`seed_menu.sql`](seed_menu.sql) ne contient que le menu de départ — déjà inclus dans `supabase.sql`.
 3. (Optionnel) Exécuter [`tests_verification_v5.sql`](tests_verification_v5.sql) pour vérifier RLS, prix serveur, règle des sauces, etc.
@@ -57,11 +57,15 @@ Rôles (`restaurant_staff`) : `owner` et `admin` gèrent le menu ; `staff` voit 
 
 | Élément | Fichier |
 | --- | --- |
-| Nom, téléphone, email, réseaux sociaux | [`lib/config.ts`](lib/config.ts) (`RESTAURANT_INFO`) |
+| Nom, description, email, logo, image de couverture, devise, langue, téléphone, limites de commande, réseaux sociaux | **Administration → Paramètres → Général** (enregistré dans la table `restaurants` de Supabase ; valeurs de secours dans [`lib/config.ts`](lib/config.ts)) |
 | Succursales, zones, frais de livraison, gratuité EINGUELLA 11h–15h | [`data/deliveryZones.ts`](data/deliveryZones.ts) **et** tables `branches` / `delivery_zones` de `supabase.sql` (à garder alignés) |
+| Textes du site client (français / anglais) | [`lib/i18n/fr.ts`](lib/i18n/fr.ts) (référence) et [`lib/i18n/en.ts`](lib/i18n/en.ts) ; langue choisie dans Paramètres → Général |
+| Devises d'affichage (aucune conversion des prix) | [`lib/currency.ts`](lib/currency.ts) + liste autorisée dans `admin_update_restaurant_settings` |
+| Pays du téléphone principal | [`lib/phoneCountries.ts`](lib/phoneCountries.ts) (validation : `libphonenumber-js`) + `v_dial_codes` dans `supabase.sql` |
 | Règle des sauces (2 gratuites puis 50 FDJ) | `ProductModal` côté client, `create_order_with_items` côté serveur |
 
-Les liens réseaux sociaux vides dans `RESTAURANT_INFO.socials` masquent l'icône correspondante.
+Les réseaux sociaux marqués « Inactif » (ou supprimés) dans Paramètres → Général ne s'affichent pas sur le site.
+Les onglets de Paramètres sont déclarés dans [`components/admin/settings/settingsSections.ts`](components/admin/settings/settingsSections.ts) : pour développer une section, créer son composant dans ce dossier et l'y déclarer.
 
 ## 5. Fonctionnement des commandes
 

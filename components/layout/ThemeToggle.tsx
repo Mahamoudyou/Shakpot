@@ -3,11 +3,13 @@
 import { useTheme } from "next-themes";
 import { Moon, Sun } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 const subscribeNoop = () => () => {};
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
+  const { t } = useI18n();
   // true côté client, false pendant le rendu serveur : évite les erreurs d'hydratation
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
@@ -22,7 +24,7 @@ export function ThemeToggle() {
       type="button"
       onClick={() => setTheme(isDark ? "light" : "dark")}
       className="p-2 rounded-full hover:bg-surface-hover transition-colors flex items-center justify-center text-foreground"
-      aria-label="Basculer le thème"
+      aria-label={t.header.toggleTheme}
     >
       {isDark ? (
         <Sun className="w-5 h-5" />

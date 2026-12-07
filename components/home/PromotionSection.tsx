@@ -4,9 +4,11 @@ import { useMemo } from "react";
 import { ArrowRight, Tag } from "lucide-react";
 import Link from "next/link";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function PromotionSection() {
   const { products } = useRestaurantData();
+  const { t, price } = useI18n();
 
   // Produits configurés en promotion dans l'administration
   const activePromotions = useMemo(() => {
@@ -23,17 +25,17 @@ export function PromotionSection() {
           <div className="text-center md:text-left">
             <div className="inline-flex items-center gap-2 bg-primary-500/20 text-white px-4 py-2 rounded-full mb-4">
               <Tag className="w-5 h-5" />
-              <span className="font-bold uppercase tracking-wider text-sm">Offres Spéciales</span>
+              <span className="font-bold uppercase tracking-wider text-sm">{t.promotions.badge}</span>
             </div>
             <h2 className="text-3xl md:text-4xl font-bold text-white">
-              Nos offres du moment
+              {t.promotions.title}
             </h2>
           </div>
           <Link 
             href="#menu" 
             className="inline-flex items-center justify-center px-6 py-3 text-sm font-semibold text-primary-600 bg-white rounded-full hover:bg-primary-50 transition-colors"
           >
-            Voir tout le menu
+            {t.promotions.seeMenu}
             <ArrowRight className="ml-2 w-4 h-4" />
           </Link>
         </div>
@@ -69,22 +71,22 @@ export function PromotionSection() {
                   {promo.promotion_price ? (
                     <div className="flex flex-col">
                       <span className="text-sm text-muted line-through">
-                        {promo.price} FDJ
+                        {price(promo.price)}
                       </span>
                       <span className="text-2xl font-bold text-primary-600">
-                        {promo.promotion_price} FDJ
+                        {price(promo.promotion_price)}
                       </span>
                     </div>
                   ) : (
                     <span className="text-2xl font-bold text-foreground">
-                      {promo.price} FDJ
+                      {price(promo.price)}
                     </span>
                   )}
                   <Link
                     href="#menu"
                     className="ml-auto px-4 py-2 bg-foreground text-background rounded-full font-medium hover:bg-muted transition-colors text-sm"
                   >
-                    Commander
+                    {t.promotions.order}
                   </Link>
                 </div>
               </div>

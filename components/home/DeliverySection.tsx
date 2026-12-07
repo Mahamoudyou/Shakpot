@@ -1,15 +1,23 @@
+"use client";
+
 import Image from "next/image";
 import { PhoneCall, MessageCircle, Clock, Zap, MapPin } from "lucide-react";
-import { RESTAURANT_INFO, whatsappLink } from "@/lib/config";
+import { whatsappLink } from "@/lib/config";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { digitsOnly, formatPhoneDisplay } from "@/lib/siteSettings";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function DeliverySection() {
-  // Numéro de téléphone de livraison Naan Stop (format international Djibouti +253)
-  const deliveryPhoneNumber = `+${RESTAURANT_INFO.mainPhone}`;
-  const displayPhoneNumber = RESTAURANT_INFO.mainPhoneDisplay;
+  // Téléphone principal du restaurant (Paramètres → Général)
+  const { settings } = useSiteSettings();
+  const { t } = useI18n();
+  const phoneDigits = digitsOnly(settings.phone);
+  const deliveryPhoneNumber = `+${phoneDigits}`;
+  const displayPhoneNumber = formatPhoneDisplay(settings.phone);
 
   const whatsappUrl = whatsappLink(
-    RESTAURANT_INFO.mainPhone,
-    "Bonjour NAAN STOP ! Je souhaite passer une commande en livraison à Djibouti."
+    phoneDigits,
+    t.delivery.whatsappGreeting(settings.name)
   );
 
   return (
@@ -30,7 +38,7 @@ export function DeliverySection() {
               <div className="relative w-64 sm:w-72 md:w-80 aspect-[4/3] rounded-2xl overflow-hidden shadow-2xl border-4 border-white/20 transform hover:scale-105 transition-transform duration-500 bg-white/10 backdrop-blur-sm">
                 <Image
                   src="/images/delivery-scooter.jpg"
-                  alt="Livreur express Naan Stop en scooter"
+                  alt={t.delivery.scooterAlt(settings.name)}
                   fill
                   sizes="(max-width: 768px) 100vw, 320px"
                   className="object-cover"
@@ -44,28 +52,28 @@ export function DeliverySection() {
               {/* Badge d'en-tête */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/20 backdrop-blur-md border border-white/25 text-white shadow-sm text-xs font-bold uppercase tracking-wider">
                 <Zap className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
-                <span>Livraison Express à Djibouti</span>
+                <span>{t.delivery.badge}</span>
               </div>
 
               {/* Titre percutant */}
               <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight drop-shadow-sm">
-                Faites-vous livrer en un éclair !
+                {t.delivery.title}
               </h2>
 
               {/* Texte explicatif */}
               <p className="text-white/90 text-sm sm:text-base md:text-lg leading-relaxed max-w-xl mx-auto lg:mx-0">
-                Un smash burger juteux, des frites croustillantes et une boisson bien fraîche... Tout livré directement à votre porte encore tout chaud ! Pourquoi attendre ?
+                {t.delivery.text}
               </p>
 
               {/* Puces de réassurance */}
               <div className="flex flex-wrap items-center justify-center lg:justify-start gap-4 pt-2 text-xs sm:text-sm font-semibold text-white/95">
                 <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">
                   <Clock className="w-4 h-4 text-amber-300" />
-                  <span>En ~30 min</span>
+                  <span>{t.delivery.inMinutes}</span>
                 </div>
                 <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">
                   <MapPin className="w-4 h-4 text-emerald-300" />
-                  <span>Tout Djibouti-Ville</span>
+                  <span>{t.delivery.allCity}</span>
                 </div>
               </div>
 
@@ -75,6 +83,7 @@ export function DeliverySection() {
             <div className="lg:col-span-3 flex flex-col gap-3.5 w-full sm:max-w-xs mx-auto lg:mx-0">
               
               {/* Bouton Appel Direct */}
+              {phoneDigits && (
               <a
                 href={`tel:${deliveryPhoneNumber}`}
                 className="group flex items-center justify-center gap-3 w-full py-4 px-6 rounded-2xl bg-white text-primary-700 hover:bg-primary-50 font-black text-base shadow-xl transition-all transform hover:-translate-y-0.5 active:translate-y-0"
@@ -83,12 +92,14 @@ export function DeliverySection() {
                   <PhoneCall className="w-4 h-4" />
                 </div>
                 <div className="text-left">
-                  <p className="text-[10px] text-muted uppercase font-bold tracking-wider leading-none">Appeler le livreur</p>
+                  <p className="text-[10px] text-muted uppercase font-bold tracking-wider leading-none">{t.delivery.callDriver}</p>
                   <p className="text-sm sm:text-base font-extrabold">{displayPhoneNumber}</p>
                 </div>
               </a>
+              )}
 
               {/* Bouton WhatsApp Direct */}
+              {phoneDigits && (
               <a
                 href={whatsappUrl}
                 target="_blank"
@@ -99,14 +110,15 @@ export function DeliverySection() {
                   <MessageCircle className="w-5 h-5 fill-white" />
                 </div>
                 <div className="text-left">
-                  <p className="text-[10px] text-emerald-100 uppercase font-bold tracking-wider leading-none">Commander via</p>
+                  <p className="text-[10px] text-emerald-100 uppercase font-bold tracking-wider leading-none">{t.delivery.orderVia}</p>
                   <p className="text-sm sm:text-base font-extrabold">WhatsApp</p>
                 </div>
               </a>
+              )}
 
               {/* Mention horaires */}
               <p className="text-center text-[11px] text-white/80 font-medium">
-                Disponible 7j/7 de 10:00 à 23:00
+                {t.delivery.hours}
               </p>
 
             </div>

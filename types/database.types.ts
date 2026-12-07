@@ -1,4 +1,4 @@
-// Types de la base Supabase SHAKPOT (schéma supabase.sql V5.2).
+// Types de la base Supabase SHAKPOT (schéma supabase.sql V5.4).
 // À maintenir synchronisés avec supabase.sql (ou à régénérer via `supabase gen types typescript`).
 
 export type Json =
@@ -35,6 +35,15 @@ export interface Database {
           currency: string
           is_active: boolean
           created_at: string
+          description: string | null
+          email: string | null
+          cover_url: string | null
+          language: string
+          order_limit_max: number | null
+          order_limit_period_hours: number | null
+          social_links: Json | null
+          updated_at: string | null
+          phone_country: string | null
         }
         Insert: {
           id?: string
@@ -597,6 +606,13 @@ export interface Database {
       admin_delete_variation_group: {
         Args: {
           p_group_id: string
+        }
+        Returns: Json
+      }
+      admin_update_restaurant_settings: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
         }
         Returns: Json
       }

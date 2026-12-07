@@ -1,4 +1,7 @@
+"use client";
+
 import { Product } from "@/types";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 interface ProductCardProps {
   product: Product;
@@ -7,6 +10,7 @@ interface ProductCardProps {
 
 export function ProductCard({ product, onSelect }: ProductCardProps) {
   const isAvailable = product.is_available !== false;
+  const { t, price } = useI18n();
 
   return (
     <button
@@ -22,19 +26,19 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
       {/* Badge Promotion */}
       {product.is_promotion && (
         <div className="pointer-events-none select-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 bg-primary-600 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
-          Promo
+          {t.product.promo}
         </div>
       )}
 
       {/* Badge Statut de stock */}
       {!isAvailable ? (
         <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-rose-600 text-white text-[10px] sm:text-xs font-black px-2.5 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
-          <span>Rupture de stock</span>
+          <span>{t.product.outOfStock}</span>
         </div>
       ) : (
         <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-emerald-600/90 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs backdrop-blur-xs flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-          <span>En stock</span>
+          <span>{t.product.inStock}</span>
         </div>
       )}
 
@@ -70,15 +74,15 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
             {product.is_promotion && product.promotion_price ? (
               <>
                 <span className="text-xs sm:text-sm text-muted line-through">
-                  {product.price.toLocaleString("fr-FR")} FDJ
+                  {price(product.price)}
                 </span>
                 <span className="text-sm sm:text-lg font-bold text-primary-600">
-                  {product.promotion_price.toLocaleString("fr-FR")} FDJ
+                  {price(product.promotion_price)}
                 </span>
               </>
             ) : (
               <span className="text-sm sm:text-lg font-bold text-foreground">
-                {product.price.toLocaleString("fr-FR")} FDJ
+                {price(product.price)}
               </span>
             )}
           </div>
@@ -87,7 +91,7 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           <span className={`text-[11px] font-bold ${
             isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
           }`}>
-            {isAvailable ? "Disponible" : "Indisponible"}
+            {isAvailable ? t.product.available : t.product.unavailable}
           </span>
         </div>
       </div>

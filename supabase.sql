@@ -1,6 +1,17 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.2 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.4 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.4 :
+--   * Devises : FDJ, USD, CAD, GBP, ETB, SOS, EUR, XOF, XAF (affichage uniquement, aucune conversion)
+--   * Langues : français et anglais
+--   * Téléphone : pays choisi (phone_country) vérifié avec l'indicatif du numéro
+--
+-- V5.3 :
+--   * Paramètres « Général » en base (nom, description, email, logo, couverture, devise, langue,
+--     téléphone, limites de commande, réseaux sociaux) + RPC admin_update_restaurant_settings
+--   * Limite de commandes par numéro appliquée par create_order_with_items
+--   * Le seed du restaurant n'écrase plus les paramètres modifiés dans l'administration
 --
 -- V5.2 :
 --   * RPC admin_* sécurisées (vérification is_restaurant_admin, plus aucun accès anon)
@@ -39,20 +50,60 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS address TEXT;
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'FDJ';
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
 
--- Insertion idempotente du restaurant principal SHAKPOT
+-- V5.3 : paramètres « Général » gérés depuis l'administration (Paramètres → Général)
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS cover_url TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS language TEXT DEFAULT 'fr';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS order_limit_max INTEGER;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS order_limit_period_hours INTEGER;
+-- NULL = jamais configuré (le site utilise alors ses valeurs par défaut) ; '[]' = aucun réseau
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS social_links JSONB;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
+-- V5.4 : pays du téléphone principal (code ISO à 2 lettres, ex. « DJ »)
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS phone_country TEXT;
+
+-- Insertion idempotente du restaurant principal.
+-- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
 INSERT INTO public.restaurants (id, name, slug, phone, currency, is_active)
 VALUES (
   '00000000-0000-0000-0000-000000000001',
-  'SHAKPOT',
+  'NAAN STOP',
   'shakpot',
-  '+253 77 37 75 02',
+  '+25377377502',
   'FDJ',
   true
 )
-ON CONFLICT (id) DO UPDATE SET 
-  name = EXCLUDED.name,
-  slug = EXCLUDED.slug,
-  phone = EXCLUDED.phone;
+ON CONFLICT (id) DO NOTHING;
+
+-- Valeurs initiales des nouveaux paramètres (uniquement si jamais renseignés : non destructif)
+UPDATE public.restaurants
+SET description = 'Découvrez NAAN STOP, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.'
+WHERE id = '00000000-0000-0000-0000-000000000001' AND description IS NULL;
+
+UPDATE public.restaurants
+SET email = 'contact@shakpot.dj'
+WHERE id = '00000000-0000-0000-0000-000000000001' AND email IS NULL;
+
+UPDATE public.restaurants
+SET social_links = '[
+  {"id": "seed-whatsapp", "platform": "whatsapp", "value": "25377377502", "is_active": true},
+  {"id": "seed-tiktok", "platform": "tiktok", "value": "https://www.tiktok.com/@naanstop.fastfood", "is_active": true},
+  {"id": "seed-instagram", "platform": "instagram", "value": "https://www.instagram.com/naanstop.dj/", "is_active": true},
+  {"id": "seed-facebook", "platform": "facebook", "value": "https://www.facebook.com/search/top?q=Naan-STOP%20fast-food", "is_active": true}
+]'::JSONB
+WHERE id = '00000000-0000-0000-0000-000000000001' AND social_links IS NULL;
+
+UPDATE public.restaurants SET language = 'fr' WHERE language IS NULL;
+
+-- Ancien format d'affichage du téléphone (« +253 77 37 75 02 ») → format international compact
+UPDATE public.restaurants
+SET phone = '+' || regexp_replace(phone, '\D', '', 'g')
+WHERE phone IS NOT NULL AND phone ~ '\s';
+
+-- V5.4 : pays du téléphone déduit de l'indicatif (uniquement si jamais renseigné)
+UPDATE public.restaurants SET phone_country = 'DJ'
+WHERE phone_country IS NULL AND (phone IS NULL OR phone LIKE '+253%');
 
 -- ==============================================================================
 -- 2 bis. TABLE DES BRANCHES (POINTS DE VENTE) — miroir de data/deliveryZones.ts
@@ -717,9 +768,14 @@ DECLARE
   v_local_hour INTEGER;
   v_is_sauce_group BOOLEAN;
   v_sauce_units INTEGER;
+  v_limit_max INTEGER;
+  v_limit_hours INTEGER;
+  v_recent_orders INTEGER;
+  v_phone_key TEXT;
 BEGIN
-  -- 1. Validation de l'activité du restaurant
-  SELECT is_active INTO v_restaurant_active
+  -- 1. Validation de l'activité du restaurant (+ limites de commande configurées dans l'admin)
+  SELECT is_active, order_limit_max, order_limit_period_hours
+  INTO v_restaurant_active, v_limit_max, v_limit_hours
   FROM public.restaurants
   WHERE id = p_restaurant_id;
 
@@ -734,6 +790,25 @@ BEGIN
 
   IF length(p_customer_phone) > 30 THEN
     RAISE EXCEPTION 'Numéro de téléphone invalide.';
+  END IF;
+
+  -- 2 bis. Limites de commande (Paramètres → Général) : N commandes maximum par numéro et par période.
+  -- Le numéro est comparé sur ses 8 derniers chiffres (« 77 12 34 56 » = « +253 77123456 »).
+  IF coalesce(v_limit_max, 0) > 0 AND coalesce(v_limit_hours, 0) > 0 THEN
+    v_phone_key := right(regexp_replace(p_customer_phone, '\D', '', 'g'), 8);
+    IF v_phone_key <> '' THEN
+      SELECT count(*) INTO v_recent_orders
+      FROM public.orders
+      WHERE restaurant_id = p_restaurant_id
+        AND status <> 'annulee'
+        AND created_at > now() - make_interval(hours => v_limit_hours)
+        AND right(regexp_replace(customer_phone, '\D', '', 'g'), 8) = v_phone_key;
+
+      IF v_recent_orders >= v_limit_max THEN
+        RAISE EXCEPTION 'Limite atteinte : % commande(s) maximum par période de % heure(s) pour ce numéro. Merci de réessayer plus tard.',
+          v_limit_max, v_limit_hours;
+      END IF;
+    END IF;
   END IF;
 
   IF length(coalesce(p_customer_name, '')) > 100 THEN
@@ -1923,6 +1998,204 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_delete_variation_group FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_delete_variation_group TO authenticated, service_role;
 
+-- ------------------------------------------------------------------------------
+-- V5.3 : Paramètres → Général (nom, description, email, logo, couverture, devise,
+-- langue, téléphone, limites de commande, réseaux sociaux). Validation complète côté serveur.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_restaurant_settings(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_name TEXT;
+  v_description TEXT;
+  v_email TEXT;
+  v_logo TEXT;
+  v_cover TEXT;
+  v_currency TEXT;
+  v_language TEXT;
+  v_phone TEXT;
+  v_phone_country TEXT;
+  v_dial TEXT;
+  -- Pays proposés dans l'administration → indicatif (miroir de lib/phoneCountries.ts)
+  v_dial_codes CONSTANT JSONB := '{
+    "DJ":"253","US":"1","CA":"1","GB":"44","ET":"251","SO":"252",
+    "AT":"43","BE":"32","BG":"359","HR":"385","CY":"357","EE":"372","FI":"358","FR":"33","DE":"49",
+    "GR":"30","IE":"353","IT":"39","LV":"371","LT":"370","LU":"352","MT":"356","NL":"31",
+    "PT":"351","SK":"421","SI":"386","ES":"34",
+    "BJ":"229","BF":"226","CI":"225","GW":"245","ML":"223","NE":"227","SN":"221","TG":"228",
+    "CM":"237","CF":"236","TD":"235","CG":"242","GQ":"240","GA":"241"
+  }'::JSONB;
+  v_limit_max INTEGER;
+  v_limit_hours INTEGER;
+  v_link JSONB;
+  v_platform TEXT;
+  v_value TEXT;
+  v_link_id TEXT;
+  v_socials JSONB := '[]'::JSONB;
+  v_row public.restaurants%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  -- Nom (obligatoire)
+  v_name := trim(coalesce(p_settings ->> 'name', ''));
+  IF v_name = '' THEN
+    RAISE EXCEPTION 'Le nom du restaurant est obligatoire.';
+  END IF;
+  IF length(v_name) > 80 THEN
+    RAISE EXCEPTION 'Le nom du restaurant est trop long (80 caractères maximum).';
+  END IF;
+
+  -- Description
+  v_description := trim(coalesce(p_settings ->> 'description', ''));
+  IF length(v_description) > 500 THEN
+    RAISE EXCEPTION 'La description est trop longue (500 caractères maximum).';
+  END IF;
+
+  -- Email (facultatif)
+  v_email := lower(trim(coalesce(p_settings ->> 'email', '')));
+  IF v_email <> '' AND (length(v_email) > 254 OR v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$') THEN
+    RAISE EXCEPTION 'Adresse email invalide.';
+  END IF;
+
+  -- Images (logo / couverture) : URL https ou chemin local du site
+  v_logo := nullif(trim(coalesce(p_settings ->> 'logo_url', '')), '');
+  v_cover := nullif(trim(coalesce(p_settings ->> 'cover_url', '')), '');
+  IF v_logo IS NOT NULL AND (length(v_logo) > 1000 OR v_logo !~ '^(https://|/)[^\s]+$') THEN
+    RAISE EXCEPTION 'Adresse du logo invalide.';
+  END IF;
+  IF v_cover IS NOT NULL AND (length(v_cover) > 1000 OR v_cover !~ '^(https://|/)[^\s]+$') THEN
+    RAISE EXCEPTION 'Adresse de l''image de couverture invalide.';
+  END IF;
+
+  -- Devise et langue prises en charge par le site
+  -- V5.4 : devise d'affichage propre à chaque restaurant (aucune conversion des prix)
+  v_currency := upper(trim(coalesce(p_settings ->> 'currency', 'FDJ')));
+  IF v_currency NOT IN ('FDJ', 'USD', 'CAD', 'GBP', 'ETB', 'SOS', 'EUR', 'XOF', 'XAF') THEN
+    RAISE EXCEPTION 'Devise non prise en charge : %', v_currency;
+  END IF;
+
+  v_language := lower(trim(coalesce(p_settings ->> 'language', 'fr')));
+  IF v_language NOT IN ('fr', 'en') THEN
+    RAISE EXCEPTION 'Langue non prise en charge : %', v_language;
+  END IF;
+
+  -- Téléphone : format international « +25377123456 » (facultatif) + pays cohérent avec l'indicatif
+  v_phone := regexp_replace(coalesce(p_settings ->> 'phone', ''), '[\s().-]', '', 'g');
+  IF v_phone <> '' AND v_phone !~ '^\+[0-9]{6,15}$' THEN
+    RAISE EXCEPTION 'Numéro de téléphone invalide.';
+  END IF;
+
+  v_phone_country := upper(trim(coalesce(p_settings ->> 'phone_country', 'DJ')));
+  v_dial := v_dial_codes ->> v_phone_country;
+  IF v_dial IS NULL THEN
+    RAISE EXCEPTION 'Pays du téléphone non pris en charge : %', v_phone_country;
+  END IF;
+  IF v_phone <> '' AND v_phone NOT LIKE '+' || v_dial || '%' THEN
+    RAISE EXCEPTION 'Le numéro de téléphone ne correspond pas à l''indicatif du pays choisi (+%).', v_dial;
+  END IF;
+
+  -- Limites de commande : les deux valeurs ensemble, ou aucune (pas de limite)
+  IF coalesce(p_settings ->> 'order_limit_max', '') !~ '^[0-9]{0,6}$'
+     OR coalesce(p_settings ->> 'order_limit_period_hours', '') !~ '^[0-9]{0,6}$' THEN
+    RAISE EXCEPTION 'Les limites de commande doivent être des nombres entiers.';
+  END IF;
+  v_limit_max := nullif(p_settings ->> 'order_limit_max', '')::INTEGER;
+  v_limit_hours := nullif(p_settings ->> 'order_limit_period_hours', '')::INTEGER;
+  IF (v_limit_max IS NULL) <> (v_limit_hours IS NULL) THEN
+    RAISE EXCEPTION 'Renseignez à la fois le nombre maximum de commandes et la période (ou laissez les deux vides).';
+  END IF;
+  IF v_limit_max IS NOT NULL AND (v_limit_max < 1 OR v_limit_max > 1000) THEN
+    RAISE EXCEPTION 'Le nombre maximum de commandes doit être compris entre 1 et 1000.';
+  END IF;
+  IF v_limit_hours IS NOT NULL AND (v_limit_hours < 1 OR v_limit_hours > 720) THEN
+    RAISE EXCEPTION 'La période doit être comprise entre 1 et 720 heures.';
+  END IF;
+
+  -- Réseaux sociaux : reconstruits à partir des seules données validées
+  IF p_settings ? 'social_links' THEN
+    IF jsonb_typeof(p_settings -> 'social_links') <> 'array' THEN
+      RAISE EXCEPTION 'Format des réseaux sociaux invalide.';
+    END IF;
+    IF jsonb_array_length(p_settings -> 'social_links') > 20 THEN
+      RAISE EXCEPTION 'Maximum 20 profils de réseaux sociaux.';
+    END IF;
+
+    FOR v_link IN SELECT * FROM jsonb_array_elements(p_settings -> 'social_links')
+    LOOP
+      IF jsonb_typeof(v_link) <> 'object' THEN
+        RAISE EXCEPTION 'Format des réseaux sociaux invalide.';
+      END IF;
+
+      v_platform := lower(trim(coalesce(v_link ->> 'platform', '')));
+      v_value := trim(coalesce(v_link ->> 'value', ''));
+      v_link_id := left(trim(coalesce(v_link ->> 'id', '')), 64);
+
+      IF v_platform NOT IN ('whatsapp', 'tiktok', 'instagram', 'facebook') THEN
+        RAISE EXCEPTION 'Réseau social non pris en charge : %', v_platform;
+      END IF;
+
+      IF v_platform = 'whatsapp' THEN
+        v_value := regexp_replace(v_value, '\D', '', 'g');
+        IF v_value !~ '^[0-9]{8,15}$' THEN
+          RAISE EXCEPTION 'Numéro WhatsApp invalide (indicatif pays + numéro, ex. 25377123456).';
+        END IF;
+      ELSIF v_value !~ '^https://[^\s]+$' OR length(v_value) > 500 THEN
+        RAISE EXCEPTION 'Lien % invalide : il doit commencer par https://', initcap(v_platform);
+      END IF;
+
+      IF v_link_id = '' THEN
+        v_link_id := gen_random_uuid()::TEXT;
+      END IF;
+
+      v_socials := v_socials || jsonb_build_object(
+        'id', v_link_id,
+        'platform', v_platform,
+        'value', v_value,
+        'is_active', coalesce((v_link ->> 'is_active')::BOOLEAN, true)
+      );
+    END LOOP;
+  END IF;
+
+  UPDATE public.restaurants
+  SET name = v_name,
+      description = v_description,
+      email = v_email,
+      logo_url = v_logo,
+      cover_url = v_cover,
+      currency = v_currency,
+      language = v_language,
+      phone = nullif(v_phone, ''),
+      phone_country = v_phone_country,
+      order_limit_max = v_limit_max,
+      order_limit_period_hours = v_limit_hours,
+      social_links = CASE WHEN p_settings ? 'social_links' THEN v_socials ELSE social_links END,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_restaurant_settings FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_settings TO authenticated, service_role;
+
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)
 -- ==============================================================================
@@ -1931,7 +2204,7 @@ DECLARE
   t TEXT;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    FOREACH t IN ARRAY ARRAY['categories', 'products', 'variation_groups', 'variation_options', 'orders'] LOOP
+    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders'] LOOP
       IF NOT EXISTS (
         SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t

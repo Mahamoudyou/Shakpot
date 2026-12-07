@@ -2,15 +2,17 @@
 
 import { ShoppingBag, ChevronUp } from "lucide-react";
 import { useCart } from "@/lib/context/CartContext";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function BottomCartBar() {
   const { totalItemsCount, subtotal, setIsCartOpen } = useCart();
+  const { t, price } = useI18n();
 
   if (totalItemsCount === 0) return null;
 
   return (
     <aside 
-      aria-label="Aperçu du panier"
+      aria-label={t.cartBar.label}
       className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-xl animate-in slide-in-from-bottom-5 duration-300"
     >
       <div className="bg-surface/95 dark:bg-neutral-900/95 backdrop-blur-md border border-border dark:border-neutral-800 rounded-2xl p-3 sm:p-3.5 shadow-2xl flex items-center justify-between gap-3 text-foreground ring-1 ring-black/5 dark:ring-white/10">
@@ -31,14 +33,14 @@ export function BottomCartBar() {
           <div className="truncate">
             <div className="flex items-center gap-1.5">
               <span className="text-xs sm:text-sm font-bold text-foreground">
-                Mon Panier
+                {t.cartBar.myCart}
               </span>
               <span className="text-[11px] text-muted">
-                ({totalItemsCount} {totalItemsCount > 1 ? "articles" : "article"})
+                ({t.common.items(totalItemsCount)})
               </span>
             </div>
             <p className="text-sm sm:text-base font-black text-primary-600 leading-tight">
-              {subtotal.toLocaleString("fr-FR")} <span className="text-xs font-bold">FDJ</span>
+              {price(subtotal)}
             </p>
           </div>
         </button>
@@ -50,7 +52,7 @@ export function BottomCartBar() {
             onClick={() => setIsCartOpen(true)}
             className="py-2.5 px-4 sm:px-5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-primary-600/25 transition-all transform active:scale-95 md:hover:-translate-y-0.5 cursor-pointer touch-manipulation select-none"
           >
-            <span>Voir le panier</span>
+            <span>{t.cartBar.viewCart}</span>
             <ChevronUp className="w-4 h-4" />
           </button>
         </div>

@@ -4,25 +4,39 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
 import { CartProvider } from "@/lib/context/CartContext";
 import { RestaurantProvider } from "@/lib/context/RestaurantContext";
+import { SiteSettingsProvider } from "@/lib/context/SiteSettingsContext";
 import { AppShell } from "@/components/layout/AppShell";
+import { fetchSiteSettings } from "@/lib/siteSettings.server";
+import { DEFAULT_SITE_SETTINGS } from "@/lib/siteSettings";
+import { getDictionary } from "@/lib/i18n";
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "NAAN STOP — Fast-Food & Commande en ligne à Djibouti",
-  description: "Découvrez NAAN STOP, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.",
-};
+// Titre, description et image de partage issus de Paramètres → Général
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = (await fetchSiteSettings()) ?? DEFAULT_SITE_SETTINGS;
+  const title = getDictionary(settings.language).meta.title(settings.name);
+  const description = settings.description || undefined;
+  const images = settings.coverUrl?.startsWith("https://") ? [settings.coverUrl] : undefined;
+  return {
+    title,
+    description,
+    openGraph: { title, description, images, siteName: settings.name },
+  };
+}
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const settings = await fetchSiteSettings();
+
   return (
-    <html lang="fr" className="scroll-smooth" suppressHydrationWarning>
+    <html lang={settings?.language ?? DEFAULT_SITE_SETTINGS.language} className="scroll-smooth" suppressHydrationWarning>
       <body className={`${inter.variable} min-h-screen flex flex-col`}>
         <ThemeProvider
           attribute="class"
@@ -30,11 +44,13 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <RestaurantProvider>
-            <CartProvider>
-              <AppShell>{children}</AppShell>
-            </CartProvider>
-          </RestaurantProvider>
+          <SiteSettingsProvider initialSettings={settings}>
+            <RestaurantProvider>
+              <CartProvider>
+                <AppShell>{children}</AppShell>
+              </CartProvider>
+            </RestaurantProvider>
+          </SiteSettingsProvider>
         </ThemeProvider>
       </body>
     </html>

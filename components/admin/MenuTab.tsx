@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useRef } from "react";
+import { useAdminCurrency } from "@/lib/i18n/useI18n";
 import { 
   Plus, 
   Search, 
@@ -40,6 +41,7 @@ export function MenuTab({
   onToggleAvailability,
   readOnly = false,
 }: MenuTabProps) {
+  const { price: formatAmount, symbol } = useAdminCurrency();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
 
@@ -302,11 +304,11 @@ export function MenuTab({
                           {product.price}
                         </span>
                         <span className="text-emerald-600 dark:text-emerald-400">
-                          {product.promotion_price} FDJ
+                          {formatAmount(product.promotion_price)}
                         </span>
                       </>
                     ) : (
-                      <span>{product.price.toLocaleString("fr-FR")} FDJ</span>
+                      <span>{formatAmount(product.price)}</span>
                     )}
                   </div>
 
@@ -583,7 +585,7 @@ export function MenuTab({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs font-semibold text-foreground block mb-1.5">
-                        Prix (FDJ) *
+                        Prix ({symbol}) *
                       </label>
                       <input
                         type="number"
@@ -683,7 +685,7 @@ export function MenuTab({
                                   className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50/60 dark:bg-emerald-950/40 border border-emerald-500/20 text-emerald-800 dark:text-emerald-200"
                                 >
                                   {opt.name}
-                                  {opt.price > 0 && ` (+${opt.price} FDJ)`}
+                                  {opt.price > 0 && ` (+${formatAmount(opt.price)})`}
                                 </span>
                               ))}
                             </div>

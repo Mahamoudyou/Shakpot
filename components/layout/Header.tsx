@@ -4,24 +4,36 @@ import { useState } from "react";
 import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
 import { Settings, Menu, X } from "lucide-react";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const { settings } = useSiteSettings();
+  const { t } = useI18n();
 
   const navLinks = [
-    { name: "Accueil", href: "/" },
-    { name: "Menu", href: "#menu" },
-    { name: "Livraison", href: "#livraison" },
+    { name: t.header.home, href: "/" },
+    { name: t.header.menu, href: "#menu" },
+    { name: t.header.delivery, href: "#livraison" },
   ];
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
       <div className="container mx-auto px-4 h-16 flex items-center justify-between">
         
-        {/* Logo Temporaire */}
-        <Link href="/" className="flex items-center space-x-2">
-          <span className="text-2xl font-bold text-primary-600 tracking-tighter">
-            NAAN STOP
+        {/* Logo et nom du restaurant (Paramètres → Général) */}
+        <Link href="/" className="flex items-center gap-2.5 min-w-0">
+          {settings.logoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={settings.logoUrl}
+              alt={t.header.logoAlt(settings.name)}
+              className="h-10 w-10 object-contain shrink-0"
+            />
+          )}
+          <span className="text-xl sm:text-2xl font-bold text-primary-600 tracking-tighter truncate">
+            {settings.name}
           </span>
         </Link>
 
@@ -46,7 +58,7 @@ export function Header() {
           <Link
             href="/admin/login"
             className="p-2 rounded-full hover:bg-surface-hover transition-colors text-muted hover:text-foreground"
-            aria-label="Accès Administration"
+            aria-label={t.header.admin}
           >
             <Settings className="w-5 h-5" />
           </Link>
@@ -56,7 +68,7 @@ export function Header() {
             type="button"
             className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 text-muted hover:text-foreground touch-manipulation select-none cursor-pointer"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            aria-label="Menu"
+            aria-label={t.header.openMenu}
           >
             {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
           </button>

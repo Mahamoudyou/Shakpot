@@ -2,8 +2,13 @@
 
 import Image from "next/image";
 import { Flame, Clock, Star, Sparkles, ShoppingBag, ShieldCheck } from "lucide-react";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function Hero() {
+  const { settings } = useSiteSettings();
+  const { t, price } = useI18n();
+
   const handleScrollToMenu = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     const menuElement = document.getElementById("menu");
@@ -14,7 +19,15 @@ export function Hero() {
   };
 
   return (
-    <section className="relative overflow-hidden bg-gradient-to-b from-background via-surface/40 to-background pt-8 md:pt-16 lg:pt-20 pb-16 lg:pb-24">
+    <section className="relative isolate overflow-hidden bg-gradient-to-b from-background via-surface/40 to-background pt-8 md:pt-16 lg:pt-20 pb-16 lg:pb-24">
+      {/* Image de couverture (Paramètres → Général), voilée pour garder le texte lisible */}
+      {settings.coverUrl && (
+        <div className="absolute inset-0 -z-20 pointer-events-none" aria-hidden="true">
+          <Image src={settings.coverUrl} alt="" fill priority sizes="100vw" className="object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/85 via-background/80 to-background" />
+        </div>
+      )}
+
       {/* Éléments de fond décoratifs */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-gradient-to-tr from-primary-500/15 via-secondary-500/10 to-transparent rounded-full blur-3xl pointer-events-none -z-10" />
       <div className="absolute top-12 left-10 w-32 h-32 bg-primary-500/5 rounded-full blur-2xl pointer-events-none -z-10" />
@@ -30,15 +43,15 @@ export function Hero() {
               <span className="flex h-2 w-2 rounded-full bg-primary-600 animate-ping" />
               <Flame className="w-4 h-4 text-primary-600" />
               <span className="text-xs md:text-sm font-semibold text-primary-700 dark:text-primary-300 tracking-wide uppercase">
-                Le N°1 du Fast-Food à Djibouti
+                {t.hero.tagline}
               </span>
             </div>
 
             {/* Titre Principal */}
             <h1 className="text-4xl sm:text-5xl md:text-6xl xl:text-7xl font-black tracking-tight text-foreground leading-[1.08] mb-8">
-              Savourez chaque <br className="hidden sm:inline" />
+              {t.hero.titleStart} <br className="hidden sm:inline" />
               <span className="bg-gradient-to-r from-primary-600 via-rose-500 to-amber-500 bg-clip-text text-transparent">
-                bouchée royale.
+                {t.hero.titleHighlight}
               </span>
             </h1>
 
@@ -50,7 +63,7 @@ export function Hero() {
                 className="group relative inline-flex items-center justify-center px-9 py-4 text-base md:text-lg font-bold text-white bg-primary-600 rounded-full overflow-hidden shadow-xl shadow-primary-600/30 hover:shadow-primary-600/50 hover:bg-primary-700 transition-all duration-300 w-full sm:w-auto transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
                 <ShoppingBag className="w-5 h-5 mr-2.5 transition-transform group-hover:scale-110" />
-                <span>COMMANDER MAINTENANT</span>
+                <span>{t.hero.orderNow}</span>
               </a>
             </div>
 
@@ -58,15 +71,15 @@ export function Hero() {
             <div className="pt-6 border-t border-border/80 flex flex-wrap items-center justify-center lg:justify-start gap-6 text-xs sm:text-sm text-muted">
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-primary-600 flex-shrink-0" />
-                <span>Livraison en <strong className="text-foreground">~30 min</strong></span>
+                <span>{t.hero.deliveryIn} <strong className="text-foreground">~30 min</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>Viande <strong className="text-foreground">100% Halal</strong></span>
+                <span>{t.hero.halalMeat} <strong className="text-foreground">100% Halal</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-500 flex-shrink-0" />
-                <span>Paiement <strong className="text-foreground">D-Money & Cash</strong></span>
+                <span>{t.hero.payment} <strong className="text-foreground">D-Money & Cash</strong></span>
               </div>
             </div>
 
@@ -85,7 +98,7 @@ export function Hero() {
               <div className="relative w-[115%] h-[115%] animate-float flex items-center justify-center drop-shadow-2xl">
                 <Image
                   src="/images/hero-burger.jpg"
-                  alt="Burger Gourmet Naan Stop Signature"
+                  alt={t.hero.burgerAlt(settings.name)}
                   width={600}
                   height={600}
                   priority
@@ -101,9 +114,9 @@ export function Hero() {
                 <Clock className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold text-primary-600 uppercase tracking-wider">Express</p>
-                <p className="text-sm font-bold text-foreground">Livraison Rapide</p>
-                <p className="text-xs text-muted">Sur tout Djibouti</p>
+                <p className="text-xs font-semibold text-primary-600 uppercase tracking-wider">{t.hero.express}</p>
+                <p className="text-sm font-bold text-foreground">{t.hero.fastDelivery}</p>
+                <p className="text-xs text-muted">{t.hero.allDjibouti}</p>
               </div>
             </div>
 
@@ -115,17 +128,17 @@ export function Hero() {
               <div>
                 <div className="flex items-center gap-1">
                   <span className="text-sm font-bold text-foreground">4.9 / 5</span>
-                  <span className="text-xs text-muted">(1.4k+ avis)</span>
+                  <span className="text-xs text-muted">{t.hero.reviews}</span>
                 </div>
                 <p className="text-xs font-semibold text-primary-600">Double Smash Royal</p>
-                <p className="text-xs text-muted">À partir de 1 200 FDJ</p>
+                <p className="text-xs text-muted">{t.hero.fromPrice(price(1200))}</p>
               </div>
             </div>
 
             {/* Badge Flottant 3 : Fraîcheur Garantie (Bas Gauche) */}
             <div className="hidden sm:flex absolute bottom-2 left-6 bg-surface/85 backdrop-blur-md px-3.5 py-2 rounded-full shadow-lg border border-border/60 items-center gap-2 animate-float text-xs font-medium text-foreground z-20">
               <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <span>Pain brioché artisanal</span>
+              <span>{t.hero.brioche}</span>
             </div>
 
           </div>

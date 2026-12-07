@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useAdminCurrency } from "@/lib/i18n/useI18n";
 import { 
   Plus, 
   Search, 
@@ -39,6 +40,7 @@ export function VariationsTab({
   onUpdateVariation,
   onDeleteVariation,
 }: VariationsTabProps) {
+  const { price, symbol } = useAdminCurrency();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
 
@@ -353,11 +355,11 @@ export function VariationsTab({
                       <span>{opt.name}</span>
                       {opt.basePrice !== undefined && opt.basePrice > 0 ? (
                         <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          ({opt.basePrice.toLocaleString("fr-FR")} FDJ)
+                          ({price(opt.basePrice)})
                         </span>
                       ) : opt.price > 0 && (
                         <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          (+{opt.price.toLocaleString("fr-FR")} FDJ)
+                          (+{price(opt.price)})
                         </span>
                       )}
                     </span>
@@ -506,7 +508,7 @@ export function VariationsTab({
                     Options / Valeurs possibles *
                     {type === "single" && (
                       <span className="block text-[10px] font-normal text-muted">
-                        « +FDJ » = supplément · « =FDJ » = prix final du plat (optionnel)
+                        « +{symbol} » = supplément · « ={symbol} » = prix final du plat (optionnel)
                       </span>
                     )}
                   </label>
@@ -547,7 +549,7 @@ export function VariationsTab({
                           className="w-full pr-8 pl-2.5 py-2 rounded-xl border border-border bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
                         />
                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted font-bold">
-                          +FDJ
+                          +{symbol}
                         </span>
                       </div>
                       {type === "single" && (
@@ -566,7 +568,7 @@ export function VariationsTab({
                             className="w-full pr-8 pl-2.5 py-2 rounded-xl border border-amber-500/40 bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
                           />
                           <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted font-bold">
-                            =FDJ
+                            ={symbol}
                           </span>
                         </div>
                       )}

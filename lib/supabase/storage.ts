@@ -3,6 +3,56 @@ import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 
 export const DEFAULT_RESTAURANT_ID = RESTAURANT_ID;
 
+/** Dossiers d'images du restaurant dans le bucket « restaurant-media ». */
+export const MEDIA_FOLDERS = ["logos", "covers", "products", "categories"] as const;
+export type MediaFolder = (typeof MEDIA_FOLDERS)[number];
+
+export interface MediaItem {
+  path: string;
+  url: string;
+  folder: MediaFolder;
+  createdAt: string | null;
+}
+
+const IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|gif|svg|avif)$/i;
+
+/**
+ * Liste les images déjà envoyées par le restaurant (bibliothèque), les plus récentes en premier.
+ * En mode local (sans Supabase), la bibliothèque est vide.
+ */
+export async function listRestaurantMedia(
+  restaurantId: string = DEFAULT_RESTAURANT_ID
+): Promise<{ items: MediaItem[]; error?: string }> {
+  if (!isSupabaseConfigured()) return { items: [] };
+  const supabase = createClient();
+  const bucket = supabase.storage.from("restaurant-media");
+  const items: MediaItem[] = [];
+
+  const results = await Promise.all(
+    MEDIA_FOLDERS.map((folder) =>
+      bucket.list(`${restaurantId}/${folder}`, { limit: 200, sortBy: { column: "created_at", order: "desc" } })
+    )
+  );
+
+  for (let i = 0; i < results.length; i++) {
+    const { data, error } = results[i];
+    if (error) return { items: [], error: `Bibliothèque indisponible (${error.message}).` };
+    for (const file of data ?? []) {
+      if (!file.id || !IMAGE_EXTENSIONS.test(file.name)) continue;
+      const path = `${restaurantId}/${MEDIA_FOLDERS[i]}/${file.name}`;
+      items.push({
+        path,
+        url: bucket.getPublicUrl(path).data.publicUrl,
+        folder: MEDIA_FOLDERS[i],
+        createdAt: file.created_at ?? null,
+      });
+    }
+  }
+
+  items.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  return { items };
+}
+
 function readAsDataUrl(file: File): Promise<{ url: string; error?: string }> {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -23,7 +73,7 @@ function readAsDataUrl(file: File): Promise<{ url: string; error?: string }> {
  */
 export async function uploadProductImage(
   file: File,
-  folder: "products" | "categories" | "logos" = "products",
+  folder: MediaFolder = "products",
   restaurantId: string = DEFAULT_RESTAURANT_ID
 ): Promise<{ url: string; error?: string }> {
   try {

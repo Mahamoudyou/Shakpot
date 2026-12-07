@@ -7,6 +7,7 @@ import { Product, SelectedOption, VariationGroup } from "@/types";
 import { useCart } from "@/lib/context/CartContext";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { BRANCHES } from "@/data/deliveryZones";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 interface ProductModalProps {
   product: Product | null;
@@ -21,11 +22,12 @@ function isSauceGroup(group: VariationGroup): boolean {
 
 // Petit point rouge indicateur de champ requis
 function RequiredDot() {
+  const { t } = useI18n();
   return (
     <span
       className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
-      title="Champ requis"
-      aria-label="Requis"
+      title={t.common.requiredField}
+      aria-label={t.common.required}
     />
   );
 }
@@ -33,6 +35,7 @@ function RequiredDot() {
 export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const { addItem, lockedBranch } = useCart();
   const { variations } = useRestaurantData();
+  const { t, price } = useI18n();
 
   // Le composant est remonté pour chaque produit (key={product.id} dans MenuSection) :
   // l'état initial ci-dessous correspond donc toujours à une fiche vierge.
@@ -122,9 +125,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   // Gestion du clic sur une branche (verrouillage strict si panier non vide)
   const handleSelectBranch = (branchId: string) => {
     if (lockedBranch && lockedBranch.id !== branchId) {
-      setValidationError(
-        `Tous les articles d'une même commande doivent provenir du même restaurant (${lockedBranch.name}). Veuillez supprimer la commande N°1 dans votre panier pour pouvoir modifier le restaurant.`
-      );
+      setValidationError(t.product.branchLockedError(lockedBranch.name));
       return;
     }
     setSelectedBranch(branchId);
@@ -168,27 +169,25 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
 
     // 1. Vérification de disponibilité du plat
     if (!isAvailable) {
-      setValidationError("Ce plat est actuellement en rupture de stock et ne peut pas être commandé.");
+      setValidationError(t.product.errorOutOfStock);
       return;
     }
 
     // 2. Vérification de la branche
     if (!selectedBranch) {
-      setValidationError("Veuillez choisir dans quelle branche préparer votre commande.");
+      setValidationError(t.product.errorChooseBranch);
       return;
     }
 
     const branchObj = BRANCHES.find((b) => b.id === selectedBranch);
     if (!branchObj) {
-      setValidationError("Veuillez sélectionner une branche valide.");
+      setValidationError(t.product.errorInvalidBranch);
       return;
     }
 
     // Double protection sur la branche verrouillée du panier
     if (lockedBranch && lockedBranch.id !== branchObj.id) {
-      setValidationError(
-        `Tous les articles d'une même commande doivent provenir du même restaurant (${lockedBranch.name}). Veuillez supprimer la commande N°1 dans votre panier pour pouvoir modifier le restaurant.`
-      );
+      setValidationError(t.product.branchLockedError(lockedBranch.name));
       return;
     }
 
@@ -214,9 +213,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     });
 
     if (missingRequiredGroups.length > 0) {
-      setValidationError(
-        `Veuillez sélectionner votre choix pour : « ${missingRequiredGroups.join(", ")} » avant d'ajouter au panier.`
-      );
+      setValidationError(t.product.errorMissingChoices(missingRequiredGroups.join(", ")));
       return;
     }
 
@@ -296,9 +293,9 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     });
 
     if (!result.ok) {
+      // Message traduit (celui du panier est en français)
       setValidationError(
-        result.error ||
-          "Impossible d'ajouter ce produit : tous les articles doivent provenir de la même branche."
+        lockedBranch ? t.product.branchLockedError(lockedBranch.name) : t.product.errorAddFailed
       );
       return;
     }
@@ -348,7 +345,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
             type="button"
             onClick={onClose}
             className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-surface/85 backdrop-blur-md border border-border text-foreground hover:bg-surface flex items-center justify-center shadow-lg transition-transform active:scale-95 touch-manipulation select-none cursor-pointer"
-            aria-label="Fermer"
+            aria-label={t.common.close}
           >
             <X className="w-5 h-5" />
           </button>
@@ -357,12 +354,12 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
           <div className="absolute top-4 left-4 flex flex-col gap-1.5 items-start">
             {product.is_promotion && (
               <div className="bg-primary-600 text-white text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-md">
-                Offre Spéciale
+                {t.product.specialOffer}
               </div>
             )}
             {!isAvailable && (
               <div className="bg-rose-600 text-white text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-md">
-                Rupture de stock
+                {t.product.outOfStock}
               </div>
             )}
           </div>
@@ -381,12 +378,12 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 <span className={`inline-block text-xs font-bold mt-1 ${
                   isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                 }`}>
-                  {isAvailable ? "● En stock" : "● Rupture de stock (Indisponible)"}
+                  {isAvailable ? t.product.inStockDot : t.product.outOfStockDot}
                 </span>
               </div>
               <div className="text-right">
                 <p className="text-xl font-black text-primary-600">
-                  {currentBasePrice.toLocaleString("fr-FR")} FDJ
+                  {price(currentBasePrice)}
                 </p>
               </div>
             </div>
@@ -399,7 +396,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
           {!isAvailable && (
             <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>Ce produit est actuellement en rupture de stock et ne peut pas être ajouté au panier.</span>
+              <span>{t.product.outOfStockNotice}</span>
             </div>
           )}
 
@@ -408,7 +405,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
             <div className="flex items-center justify-between mb-2.5">
               <label className="text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-primary-600" />
-                <span>Dans quelle branche ?</span>
+                <span>{t.product.whichBranch}</span>
                 <RequiredDot />
               </label>
             </div>
@@ -439,7 +436,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
 
             {lockedBranch && (
               <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 rounded-xl px-3 py-2 mt-2.5 leading-relaxed">
-                Tous les articles d&apos;une même commande doivent provenir du même restaurant (<strong>{lockedBranch.name}</strong>). Pour changer de restaurant, veuillez aller supprimer la commande N°1 dans votre panier.
+                {t.product.branchLocked(lockedBranch.name)}
               </p>
             )}
           </div>
@@ -457,7 +454,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                   </label>
                   {!group.isRequired && (
                     <span className="text-[10px] text-muted font-medium">
-                      (Facultatif)
+                      {t.common.optional}
                     </span>
                   )}
                 </div>
@@ -518,7 +515,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                                       handleUpdateOptionQuantity(group.id, opt.id, -1)
                                     }
                                     className="w-8 h-8 sm:w-7 sm:h-7 rounded-md flex items-center justify-center text-muted hover:text-red-500 hover:bg-surface-hover transition-colors cursor-pointer touch-manipulation select-none"
-                                    aria-label={`Diminuer ${opt.name}`}
+                                    aria-label={t.product.decrease(opt.name)}
                                   >
                                     <Minus className="w-3.5 h-3.5" />
                                   </button>
@@ -532,7 +529,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                                     }
                                     disabled={!isSauce && qty >= 10}
                                     className="w-8 h-8 sm:w-7 sm:h-7 rounded-md flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-30 cursor-pointer touch-manipulation select-none"
-                                    aria-label={`Augmenter ${opt.name}`}
+                                    aria-label={t.product.increase(opt.name)}
                                   >
                                     <Plus className="w-3.5 h-3.5" />
                                   </button>
@@ -568,7 +565,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 disabled={quantity <= 1 || !isAvailable}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-hover disabled:opacity-40 transition-colors cursor-pointer"
-                aria-label="Diminuer la quantité"
+                aria-label={t.product.decreaseQty}
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -580,7 +577,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 onClick={() => setQuantity((q) => q + 1)}
                 disabled={!isAvailable}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-hover disabled:opacity-40 transition-colors cursor-pointer"
-                aria-label="Augmenter la quantité"
+                aria-label={t.product.increaseQty}
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -588,9 +585,9 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
 
             {/* Total Dynamique */}
             <div className="text-right">
-              <p className="text-xs text-muted">Total estimé</p>
+              <p className="text-xs text-muted">{t.product.estimatedTotal}</p>
               <p className="text-2xl font-black text-foreground">
-                {totalPrice.toLocaleString("fr-FR")} <span className="text-primary-600 text-base font-bold">FDJ</span>
+                {price(totalPrice)}
               </p>
             </div>
           </div>
@@ -609,18 +606,18 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
             }`}
           >
             {!isAvailable ? (
-              <span>RUPTURE DE STOCK (INDISPONIBLE)</span>
+              <span>{t.product.outOfStockButton}</span>
             ) : isAdded ? (
               <>
                 <Check className="w-5 h-5 animate-in zoom-in-50 duration-200" />
-                <span>AJOUTÉ AU PANIER !</span>
+                <span>{t.product.added}</span>
               </>
             ) : (
               <>
                 <ShoppingBag className="w-5 h-5" />
-                <span>AJOUTER AU PANIER</span>
+                <span>{t.product.addToCart}</span>
                 <span className="bg-white/20 px-2.5 py-0.5 rounded-full text-xs font-semibold ml-1">
-                  {totalPrice.toLocaleString("fr-FR")} FDJ
+                  {price(totalPrice)}
                 </span>
               </>
             )}

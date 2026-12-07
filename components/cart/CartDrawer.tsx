@@ -38,16 +38,10 @@ import {
   isEinguellaFreeDeliveryTime,
   normalizeBranchId,
 } from "@/data/deliveryZones";
-
-// Moyens de paiement locaux officiels à Djibouti
-const PAYMENT_METHODS = [
-  { id: "waafi", name: "Waafi", desc: "Telesom / Waafi Mobile", badge: "WAAFI" },
-  { id: "dmoney", name: "D-Money", desc: "Djibouti Telecom", badge: "D-MONEY" },
-  { id: "exipay", name: "Exipay", desc: "Paiement sécurisé", badge: "EXIPAY" },
-  { id: "sabapay", name: "SabaPay", desc: "Banque Saba Islamique", badge: "SABA" },
-  { id: "kakpay", name: "KakPay", desc: "Portefeuille mobile", badge: "KAKPAY" },
-  { id: "cacpay", name: "CacPay", desc: "CAC Bank Mobile", badge: "CACPAY" },
-];
+import { PAYMENT_METHODS } from "@/lib/payments";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { useI18n } from "@/lib/i18n/useI18n";
+import { translateServerError } from "@/lib/i18n";
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
 interface ServerOrder {
@@ -79,11 +73,12 @@ function parseServerOrder(data: Json): ServerOrder | null {
 
 // Petit point rouge indiquant qu'un champ est requis
 function RequiredDot() {
+  const { t } = useI18n();
   return (
     <span
       className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
-      title="Champ requis"
-      aria-label="Requis"
+      title={t.common.requiredField}
+      aria-label={t.common.required}
     />
   );
 }
@@ -133,6 +128,9 @@ export function CartDrawer() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [serverOrder, setServerOrder] = useState<ServerOrder | null>(null);
+  const { settings: siteSettings } = useSiteSettings();
+  const { t, price, language } = useI18n();
+  const w = t.whatsapp;
 
   // Réinitialisation complète du parcours de commande
   const resetCheckoutForm = useCallback(() => {
@@ -253,7 +251,7 @@ export function CartDrawer() {
     const errors: Record<string, string> = {};
 
     if (!orderMode) {
-      errors.orderMode = "Veuillez choisir un mode de commande ci-dessus";
+      errors.orderMode = t.cart.errorMode;
       setFormErrors(errors);
       return false;
     }
@@ -261,29 +259,29 @@ export function CartDrawer() {
     // Validation stricte du téléphone : exactement 8 chiffres, commençant impérativement par 77
     const cleanPhone = customerPhone.replace(/\s+/g, "").trim();
     if (!cleanPhone) {
-      errors.phone = "Veuillez saisir votre numéro de téléphone";
+      errors.phone = t.cart.errorPhoneEmpty;
     } else if (!/^77\d{6}$/.test(cleanPhone)) {
-      errors.phone = "Le numéro doit comporter exactement 8 chiffres et commencer par 77 (ex: 77123456)";
+      errors.phone = t.cart.errorPhoneFormat;
     }
 
     // Validation par mode
     if (orderMode === "sur_place") {
       const cleanTable = tableNumber.trim();
       if (!cleanTable) {
-        errors.tableNumber = "Veuillez indiquer votre numéro de table";
+        errors.tableNumber = t.cart.errorTableEmpty;
       } else if (!/^\d+$/.test(cleanTable)) {
-        errors.tableNumber = "Le numéro de table doit contenir uniquement des chiffres";
+        errors.tableNumber = t.cart.errorTableDigits;
       }
     } else if (orderMode === "livraison") {
       if (!selectedZone) {
-        errors.deliveryZone = "Veuillez sélectionner votre zone de livraison";
+        errors.deliveryZone = t.cart.errorZone;
       }
       if (!deliveryAddress.trim()) {
-        errors.deliveryAddress = "Veuillez préciser votre adresse exacte ou repère de livraison";
+        errors.deliveryAddress = t.cart.errorAddress;
       }
     } else if (orderMode === "en_route") {
       if (!pickupTime) {
-        errors.pickupTime = "Veuillez sélectionner une heure de récupération";
+        errors.pickupTime = t.cart.errorPickup;
       }
     }
 
@@ -313,23 +311,21 @@ export function CartDrawer() {
       )
     );
     if (branchIds.length > 1) {
-      setWhatsappBranchError(
-        "La commande ne peut pas contenir des articles de restaurants différents. Veuillez supprimer la commande d'une autre branche dans votre panier avant d'envoyer."
-      );
+      setWhatsappBranchError(t.cart.errorMixedSend);
       return;
     }
     setWhatsappBranchError("");
 
     // 2. Validation stricte du moyen de paiement
     if (!selectedPayment) {
-      setPaymentError("Veuillez sélectionner un moyen de paiement avant d'envoyer votre commande.");
+      setPaymentError(t.cart.errorPayment);
       return;
     }
     setPaymentError("");
 
     const paymentObj = PAYMENT_METHODS.find((p) => p.id === selectedPayment);
     if (!paymentObj) {
-      setPaymentError("Moyen de paiement invalide.");
+      setPaymentError(t.cart.errorPaymentInvalid);
       return;
     }
 
@@ -375,7 +371,7 @@ export function CartDrawer() {
           // P0001 = refus métier explicite du serveur (produit épuisé, option invalide, zone non desservie…)
           if (error.code === "P0001") {
             waWindow?.close();
-            setSubmitError(error.message);
+            setSubmitError(translateServerError(error.message, language));
             setIsSubmitting(false);
             return;
           }
@@ -394,50 +390,51 @@ export function CartDrawer() {
     const finalDeliveryFee = certified?.deliveryFee ?? deliveryFee;
     const totalToPay = certified?.total ?? finalTotal;
 
-    let message = "🍔 *NAAN STOP DJIBOUTI - NOUVELLE COMMANDE*\n";
+    // Message WhatsApp dans la langue du restaurant ; montants dans sa devise (sans conversion)
+    let message = `🍔 *${w.newOrder(siteSettings.name.toUpperCase())}*\n`;
     message += "═══════════════════════════\n";
     if (certified) {
-      message += `🧾 *RÉFÉRENCE :* #${certified.reference}\n`;
+      message += `🧾 *${w.reference} :* #${certified.reference}\n`;
     }
-    message += `📍 *BRANCHE DE COMMANDE :* *${primaryBranch.name}*\n`;
-    message += `📞 *WhatsApp Branche :* ${primaryBranch.displayPhone}\n`;
+    message += `📍 *${w.branch} :* *${primaryBranch.name}*\n`;
+    message += `📞 *${w.branchWhatsapp} :* ${primaryBranch.displayPhone}\n`;
     message += "═══════════════════════════\n\n";
 
     // Informations Client
-    message += "👤 *INFORMATIONS CLIENT*\n";
-    message += `• *Nom :* ${customerName.trim() ? customerName.trim() : "Non précisé"}\n`;
-    message += `• *Téléphone :* +253 ${cleanPhone}\n\n`;
+    message += `👤 *${w.customerInfo}*\n`;
+    message += `• *${w.name} :* ${customerName.trim() ? customerName.trim() : w.notSpecified}\n`;
+    message += `• *${w.phone} :* +253 ${cleanPhone}\n\n`;
 
     // Mode de commande
-    message += "📍 *MODE DE COMMANDE*\n";
+    message += `📍 *${w.orderMode}*\n`;
     if (orderMode === "sur_place") {
-      message += "• *Mode :* Sur place 🍽️\n";
-      message += `• *Numéro de table :* Table N° ${tableNumber.trim()}\n`;
+      message += `• *${w.mode} :* ${w.dineIn}\n`;
+      message += `• *${w.tableNumber} :* ${w.tableNo(tableNumber.trim())}\n`;
     } else if (orderMode === "livraison") {
-      message += "• *Mode :* Livraison 🛵\n";
-      message += `• *Zone de livraison :* ${selectedZone?.name || "Non précisée"}\n`;
-      message += `• *Adresse exacte :* ${deliveryAddress.trim()}\n`;
+      message += `• *${w.mode} :* ${w.delivery}\n`;
+      message += `• *${w.deliveryZone} :* ${selectedZone?.name || w.notSpecifiedF}\n`;
+      message += `• *${w.exactAddress} :* ${deliveryAddress.trim()}\n`;
       if (finalDeliveryFee === 0) {
-        message += `• *Frais de livraison :* GRATUIT (Offre spéciale EINGUELLA 11h-15h) 🎉\n`;
+        message += `• *${w.deliveryFee} :* ${w.freeEinguella}\n`;
       } else {
-        message += `• *Frais de livraison :* ${finalDeliveryFee.toLocaleString("fr-FR")} FDJ\n`;
+        message += `• *${w.deliveryFee} :* ${price(finalDeliveryFee)}\n`;
       }
     } else {
-      message += "• *Mode :* À emporter 🥡\n";
-      message += `• *Heure de retrait souhaitée :* ${pickupTime}\n`;
+      message += `• *${w.mode} :* ${w.takeaway}\n`;
+      message += `• *${w.pickupTime} :* ${pickupTime}\n`;
     }
     message += "\n";
 
     // Liste complète des produits commandés & personnalisations (sans prix entre parenthèses à côté des variantes)
-    message += "🛍️ *DÉTAIL DES ARTICLES COMMANDÉS*\n";
+    message += `🛍️ *${w.itemsDetail}*\n`;
     message += "───────────────────────────\n";
     items.forEach((item, index) => {
-      message += `${index + 1}. *${item.product.name}* (Quantité : ${item.quantity})\n`;
-      message += `   📍 *Préparation :* ${item.branch.name}\n`;
+      message += `${index + 1}. *${item.product.name}* (${w.quantity} : ${item.quantity})\n`;
+      message += `   📍 *${w.preparation} :* ${item.branch.name}\n`;
 
       if (item.selectedOptions && item.selectedOptions.length > 0) {
         const groupedOptions = item.selectedOptions.reduce((acc, opt) => {
-          const group = opt.groupTitle || "Options / Suppléments";
+          const group = opt.groupTitle || w.optionsFallback;
           if (!acc[group]) acc[group] = [];
           const optStr = `${opt.name}${opt.quantity > 1 ? ` x${opt.quantity}` : ""}`;
           acc[group].push(optStr);
@@ -450,31 +447,31 @@ export function CartDrawer() {
       }
 
       const itemTotal = certified?.itemTotals[index] ?? item.totalPrice;
-      message += `   💰 *Sous-total article :* ${itemTotal.toLocaleString("fr-FR")} FDJ\n\n`;
+      message += `   💰 *${w.itemSubtotal} :* ${price(itemTotal)}\n\n`;
     });
 
     // Instructions particulières & allergies
     if (instructions.trim()) {
-      message += "📝 *INSTRUCTIONS PARTICULIÈRES & ALLERGIES*\n";
+      message += `📝 *${w.instructions}*\n`;
       message += `• ${instructions.trim()}\n\n`;
     }
 
     // Récapitulatif financier & paiement
-    message += "💳 *PAIEMENT & MONTANT TOTAL*\n";
+    message += `💳 *${w.paymentTotal}*\n`;
     message += "───────────────────────────\n";
-    message += `• *Sous-total des produits :* ${finalSubtotal.toLocaleString("fr-FR")} FDJ\n`;
+    message += `• *${w.productsSubtotal} :* ${price(finalSubtotal)}\n`;
     if (orderMode === "livraison") {
       if (finalDeliveryFee === 0) {
-        message += `• *Frais de livraison (${selectedZone?.name}) :* 0 FDJ (GRATUIT)\n`;
+        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${price(0)} ${w.freeShort}\n`;
       } else {
-        message += `• *Frais de livraison (${selectedZone?.name}) :* ${finalDeliveryFee.toLocaleString("fr-FR")} FDJ\n`;
+        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${price(finalDeliveryFee)}\n`;
       }
     }
-    message += `• *MONTANT TOTAL À RÉGLER :* *${totalToPay.toLocaleString("fr-FR")} FDJ*\n`;
-    message += `• *Moyen de paiement choisi :* *${paymentObj.name}* (${paymentObj.desc})\n\n`;
+    message += `• *${w.totalToPay} :* *${price(totalToPay)}*\n`;
+    message += `• *${w.paymentMethod} :* *${paymentObj.name}* (${t.payments[paymentObj.id] ?? paymentObj.desc})\n\n`;
 
     message += "═══════════════════════════\n";
-    message += "Merci de bien vouloir confirmer la prise en charge de ma commande ! 🙏";
+    message += w.thanks;
 
     // Marquer la commande comme envoyée pour garantir un redémarrage propre si la page se recharge au retour de WhatsApp
     sessionStorage.setItem(ORDER_SENT_KEY, "1");
@@ -510,7 +507,7 @@ export function CartDrawer() {
                 type="button"
                 onClick={() => navigateToStep(step === "summary" ? "mode" : "cart")}
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center p-1.5 rounded-xl hover:bg-surface-hover text-muted hover:text-foreground transition-colors mr-1 cursor-pointer touch-manipulation select-none"
-                aria-label="Retour"
+                aria-label={t.cart.back}
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -529,17 +526,17 @@ export function CartDrawer() {
             <div>
               <h2 className="text-base sm:text-lg font-bold text-foreground">
                 {step === "cart"
-                  ? "Mon Panier"
+                  ? t.cart.titleCart
                   : step === "mode"
-                  ? "Mode de commande"
-                  : "Récapitulatif"}
+                  ? t.cart.titleMode
+                  : t.cart.titleSummary}
               </h2>
               <p className="text-xs text-muted">
                 {step === "cart"
-                  ? `${totalItemsCount} ${totalItemsCount > 1 ? "articles" : "article"}`
+                  ? t.common.items(totalItemsCount)
                   : step === "mode"
-                  ? "Choisissez comment recevoir votre commande"
-                  : "Vérifiez vos choix et moyen de paiement"}
+                  ? t.cart.subtitleMode
+                  : t.cart.subtitleSummary}
               </p>
             </div>
           </div>
@@ -553,16 +550,16 @@ export function CartDrawer() {
                   resetCheckoutForm();
                 }}
                 className="text-xs text-muted hover:text-red-500 transition-colors px-2 py-1 cursor-pointer"
-                title="Vider le panier"
+                title={t.cart.clearTitle}
               >
-                Vider
+                {t.cart.clear}
               </button>
             )}
             <button
               type="button"
               onClick={handleCloseDrawer}
               className="p-2 rounded-full hover:bg-surface-hover transition-colors text-muted hover:text-foreground cursor-pointer"
-              aria-label="Fermer le panier"
+              aria-label={t.cart.closeCart}
             >
               <X className="w-5 h-5" />
             </button>
@@ -580,7 +577,7 @@ export function CartDrawer() {
             <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs flex items-start gap-2 font-semibold">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                La commande ne peut pas contenir des articles de restaurants différents. Veuillez supprimer les articles d&apos;une autre branche dans votre panier.
+                {t.cart.mixedBranches}
               </span>
             </div>
           )}
@@ -595,10 +592,10 @@ export function CartDrawer() {
                   </div>
                   <div>
                     <h3 className="text-lg font-bold text-foreground">
-                      Votre panier est vide
+                      {t.cart.emptyTitle}
                     </h3>
                     <p className="text-sm text-muted mt-1 max-w-xs">
-                      Ajoutez de savoureux burgers, tacos et boissons depuis notre menu.
+                      {t.cart.emptyText}
                     </p>
                   </div>
                   <button
@@ -610,7 +607,7 @@ export function CartDrawer() {
                     }}
                     className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white font-semibold text-sm shadow-md transition-all cursor-pointer"
                   >
-                    <span>Découvrir le menu</span>
+                    <span>{t.cart.discoverMenu}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -648,7 +645,7 @@ export function CartDrawer() {
                             type="button"
                             onClick={() => removeItem(item.id)}
                             className="text-muted hover:text-red-500 transition-colors p-1 cursor-pointer"
-                            aria-label="Supprimer l'article"
+                            aria-label={t.cart.removeItem}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -659,7 +656,7 @@ export function CartDrawer() {
                         </p>
 
                         <p className="text-xs font-bold text-foreground mt-1">
-                          {item.unitPrice.toLocaleString("fr-FR")} FDJ
+                          {price(item.unitPrice)}
                         </p>
                       </div>
                     </div>
@@ -692,7 +689,7 @@ export function CartDrawer() {
                           type="button"
                           onClick={() => updateQuantity(item.id, -1)}
                           className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-hover transition-colors cursor-pointer touch-manipulation select-none"
-                          aria-label="Diminuer"
+                          aria-label={t.cart.decrease}
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -703,7 +700,7 @@ export function CartDrawer() {
                           type="button"
                           onClick={() => updateQuantity(item.id, 1)}
                           className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-hover transition-colors cursor-pointer touch-manipulation select-none"
-                          aria-label="Augmenter"
+                          aria-label={t.cart.increase}
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -711,7 +708,7 @@ export function CartDrawer() {
 
                       <div className="text-right">
                         <span className="text-sm font-black text-primary-600">
-                          {item.totalPrice.toLocaleString("fr-FR")} FDJ
+                          {price(item.totalPrice)}
                         </span>
                       </div>
                     </div>
@@ -728,7 +725,7 @@ export function CartDrawer() {
               {/* Sélecteur des 3 modes : AUCUNE présélection initiale */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5 mb-3">
-                  <span>Choisissez votre mode de commande :</span>
+                  <span>{t.cart.chooseMode}</span>
                   <RequiredDot />
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
@@ -747,7 +744,7 @@ export function CartDrawer() {
                     }`}
                   >
                     <Utensils className="w-5 h-5" />
-                    <span className="text-xs sm:text-sm font-semibold">Sur place</span>
+                    <span className="text-xs sm:text-sm font-semibold">{t.cart.dineIn}</span>
                   </button>
 
                   {/* Option 2 : Livraison */}
@@ -764,7 +761,7 @@ export function CartDrawer() {
                     }`}
                   >
                     <Bike className="w-5 h-5" />
-                    <span className="text-xs sm:text-sm font-semibold">Livraison</span>
+                    <span className="text-xs sm:text-sm font-semibold">{t.cart.delivery}</span>
                   </button>
 
                   {/* Option 3 : À emporter */}
@@ -781,7 +778,7 @@ export function CartDrawer() {
                     }`}
                   >
                     <Package className="w-5 h-5" />
-                    <span className="text-xs sm:text-sm font-semibold">À emporter</span>
+                    <span className="text-xs sm:text-sm font-semibold">{t.cart.takeaway}</span>
                   </button>
 
                 </div>
@@ -801,10 +798,10 @@ export function CartDrawer() {
                     <Utensils className="w-6 h-6" />
                   </div>
                   <h4 className="text-sm font-bold text-foreground">
-                    Sélectionnez comment recevoir vos plats
+                    {t.cart.selectModeTitle}
                   </h4>
                   <p className="text-xs text-muted max-w-xs mx-auto">
-                    Cliquez sur <strong>Sur place</strong>, <strong>Livraison</strong> ou <strong>À emporter</strong> ci-dessus pour afficher le formulaire correspondant.
+                    {t.cart.selectModeText(t.cart.dineIn, t.cart.delivery, t.cart.takeaway)}
                   </p>
                 </div>
               )}
@@ -818,19 +815,19 @@ export function CartDrawer() {
                     <>
                       <div className="flex items-center gap-2 pb-2 border-b border-border text-primary-600 font-bold text-sm">
                         <Utensils className="w-4 h-4" />
-                        <span>Commande à table — Restaurant {primaryBranch.name}</span>
+                        <span>{t.cart.dineInHeader(primaryBranch.name)}</span>
                       </div>
 
                       {/* Nom du client (facultatif) */}
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                           <User className="w-3.5 h-3.5 text-muted" />
-                          <span>Votre nom (facultatif)</span>
+                          <span>{t.cart.yourName}</span>
                         </label>
                         <input
                           type="text"
                           autoComplete="off"
-                          placeholder="Ex: Mohamed"
+                          placeholder={`${t.cart.eg} Mohamed`}
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
                           className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
@@ -842,7 +839,7 @@ export function CartDrawer() {
                         <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
                           <span className="flex items-center gap-1.5">
                             <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>Numéro de téléphone</span>
+                            <span>{t.cart.phone}</span>
                             <RequiredDot />
                           </span>
                           <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
@@ -850,7 +847,7 @@ export function CartDrawer() {
                         <input
                           type="tel"
                           autoComplete="off"
-                          placeholder="Ex: 77 12 34 56"
+                          placeholder={`${t.cart.eg} 77 12 34 56`}
                           maxLength={12}
                           value={customerPhone}
                           onChange={(e) => {
@@ -873,16 +870,16 @@ export function CartDrawer() {
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
                           <span className="flex items-center gap-1.5">
-                            <span>Numéro de table</span>
+                            <span>{t.cart.tableNumber}</span>
                             <RequiredDot />
                           </span>
-                          <span className="text-[10px] text-muted font-medium">(chiffres)</span>
+                          <span className="text-[10px] text-muted font-medium">{t.cart.digits}</span>
                         </label>
                         <input
                           type="text"
                           autoComplete="off"
                           inputMode="numeric"
-                          placeholder="Ex: 4"
+                          placeholder={`${t.cart.eg} 4`}
                           value={tableNumber}
                           onChange={(e) => {
                             setTableNumber(e.target.value);
@@ -908,11 +905,11 @@ export function CartDrawer() {
                       <div className="flex items-center justify-between pb-2 border-b border-border text-primary-600 font-bold text-sm">
                         <div className="flex items-center gap-2">
                           <Bike className="w-4 h-4" />
-                          <span>Livraison à domicile — Branche {primaryBranch.name}</span>
+                          <span>{t.cart.deliveryHeader(primaryBranch.name)}</span>
                         </div>
                         {isEinguellaFreeNow && (
                           <span className="text-[10px] bg-emerald-600 text-white font-black px-2 py-0.5 rounded-full animate-pulse">
-                            OFFRE MIDI : LIVRAISON GRATUITE !
+                            {t.cart.freeLunchOffer}
                           </span>
                         )}
                       </div>
@@ -921,12 +918,12 @@ export function CartDrawer() {
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                           <User className="w-3.5 h-3.5 text-muted" />
-                          <span>Votre nom (facultatif)</span>
+                          <span>{t.cart.yourName}</span>
                         </label>
                         <input
                           type="text"
                           autoComplete="off"
-                          placeholder="Ex: Ahmed"
+                          placeholder={`${t.cart.eg} Ahmed`}
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
                           className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
@@ -938,7 +935,7 @@ export function CartDrawer() {
                         <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
                           <span className="flex items-center gap-1.5">
                             <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>Numéro de téléphone</span>
+                            <span>{t.cart.phone}</span>
                             <RequiredDot />
                           </span>
                           <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
@@ -946,7 +943,7 @@ export function CartDrawer() {
                         <input
                           type="tel"
                           autoComplete="off"
-                          placeholder="Ex: 77 00 00 00"
+                          placeholder={`${t.cart.eg} 77 00 00 00`}
                           maxLength={12}
                           value={customerPhone}
                           onChange={(e) => {
@@ -970,14 +967,14 @@ export function CartDrawer() {
                         <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
                           <span className="flex items-center gap-1.5">
                             <MapPin className="w-3.5 h-3.5 text-primary-600" />
-                            <span>Zone de livraison desservie</span>
+                            <span>{t.cart.deliveryZone}</span>
                             <RequiredDot />
                           </span>
                           {selectedZone && (
                             <span className="text-[11px] text-primary-600 font-bold">
                               {isEinguellaFreeNow
-                                ? "GRATUIT (11h-15h)"
-                                : `+${selectedZone.price} FDJ`}
+                                ? t.cart.freeHours
+                                : `+${price(selectedZone.price)}`}
                             </span>
                           )}
                         </label>
@@ -991,12 +988,12 @@ export function CartDrawer() {
                             formErrors.deliveryZone ? "border-red-500 ring-1 ring-red-500" : "border-border"
                           }`}
                         >
-                          <option value="">-- Sélectionnez votre zone de livraison --</option>
+                          <option value="">{t.cart.selectZone}</option>
                           {availableDeliveryZones.map((zone) => {
                             const fee = getCalculatedDeliveryFee(zone);
                             return (
                               <option key={zone.id} value={zone.id}>
-                                {zone.name} — {fee === 0 ? "GRATUIT" : `${fee} FDJ`} ({zone.estimatedTime})
+                                {zone.name} — {fee === 0 ? t.common.free : price(fee)} ({zone.estimatedTime})
                               </option>
                             );
                           })}
@@ -1008,20 +1005,20 @@ export function CartDrawer() {
                           </p>
                         )}
                         <p className="text-[11px] text-muted mt-1">
-                          📍 Zones desservies par la branche <strong>{primaryBranch.name}</strong>.
+                          📍 {t.cart.zonesServedBy} <strong>{primaryBranch.name}</strong>.
                         </p>
                       </div>
 
                       {/* Adresse de livraison précise */}
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
-                          <span>Adresse ou repère précis</span>
+                          <span>{t.cart.address}</span>
                           <RequiredDot />
                         </label>
                         <textarea
                           rows={2}
                           autoComplete="off"
-                          placeholder="Précisez l'avenue, le quartier, le bâtiment ou un repère (ex: Avenue 13, face à la pharmacie)"
+                          placeholder={t.cart.addressPlaceholder}
                           value={deliveryAddress}
                           onChange={(e) => {
                             setDeliveryAddress(e.target.value);
@@ -1046,19 +1043,19 @@ export function CartDrawer() {
                     <>
                       <div className="flex items-center gap-2 pb-2 border-b border-border text-primary-600 font-bold text-sm">
                         <Package className="w-4 h-4" />
-                        <span>Commande à emporter — Comptoir {primaryBranch.name}</span>
+                        <span>{t.cart.takeawayHeader(primaryBranch.name)}</span>
                       </div>
 
                       {/* Nom (facultatif) */}
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                           <User className="w-3.5 h-3.5 text-muted" />
-                          <span>Votre nom (facultatif)</span>
+                          <span>{t.cart.yourName}</span>
                         </label>
                         <input
                           type="text"
                           autoComplete="off"
-                          placeholder="Ex: Youssouf"
+                          placeholder={`${t.cart.eg} Youssouf`}
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
                           className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
@@ -1070,7 +1067,7 @@ export function CartDrawer() {
                         <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
                           <span className="flex items-center gap-1.5">
                             <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>Numéro de téléphone</span>
+                            <span>{t.cart.phone}</span>
                             <RequiredDot />
                           </span>
                           <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
@@ -1078,7 +1075,7 @@ export function CartDrawer() {
                         <input
                           type="tel"
                           autoComplete="off"
-                          placeholder="Ex: 77 88 99 00"
+                          placeholder={`${t.cart.eg} 77 88 99 00`}
                           maxLength={12}
                           value={customerPhone}
                           onChange={(e) => {
@@ -1101,7 +1098,7 @@ export function CartDrawer() {
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                           <Clock className="w-3.5 h-3.5 text-muted" />
-                          <span>Heure de récupération souhaitée</span>
+                          <span>{t.cart.pickupTime}</span>
                           <RequiredDot />
                         </label>
                         <select
@@ -1114,12 +1111,12 @@ export function CartDrawer() {
                             formErrors.pickupTime ? "border-red-500 ring-1 ring-red-500" : "border-border"
                           }`}
                         >
-                          <option value="">-- Sélectionnez l&apos;heure de retrait --</option>
-                          <option value="Au plus vite (~15-20 min)">Au plus vite (~15-20 min)</option>
-                          <option value="Dans 30 minutes">Dans 30 minutes</option>
-                          <option value="Dans 45 minutes">Dans 45 minutes</option>
-                          <option value="Dans 1 heure">Dans 1 heure</option>
-                          <option value="Heure spécifique (préciser en note)">Heure spécifique (préciser en note)</option>
+                          <option value="">{t.cart.selectPickup}</option>
+                          {t.cart.pickupOptions.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
                         </select>
                         {formErrors.pickupTime && (
                           <p className="text-[11px] text-red-500 mt-1 flex items-center gap-1">
@@ -1135,12 +1132,12 @@ export function CartDrawer() {
                   <div className="pt-2 border-t border-border/60">
                     <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                       <FileText className="w-3.5 h-3.5 text-muted" />
-                      <span>Instructions pour le restaurant (facultatif)</span>
+                      <span>{t.cart.instructions}</span>
                     </label>
                     <textarea
                       rows={2}
                       autoComplete="off"
-                      placeholder="Préférences alimentaires, sans piment, allergies, sauces à part..."
+                      placeholder={t.cart.instructionsPlaceholder}
                       value={instructions}
                       onChange={(e) => setInstructions(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
@@ -1170,53 +1167,53 @@ export function CartDrawer() {
                     )}
                     <span>
                       {orderMode === "sur_place"
-                        ? "Commande Sur place"
+                        ? t.cart.orderDineIn
                         : orderMode === "livraison"
-                        ? "Commande en Livraison"
-                        : "Commande À emporter"}
+                        ? t.cart.orderDelivery
+                        : t.cart.orderTakeaway}
                     </span>
                   </div>
                   <span className="text-xs bg-primary-600 text-white font-bold px-2.5 py-0.5 rounded-full">
-                    Branche {primaryBranch.name}
+                    {t.cart.branch(primaryBranch.name)}
                   </span>
                 </div>
 
                 <div className="mt-3 space-y-1 text-xs text-foreground/90">
                   {orderMode === "sur_place" && (
                     <p>
-                      <strong>Table :</strong> Table N° {tableNumber}
+                      <strong>{t.cart.table}</strong> {t.cart.tableNo(tableNumber)}
                     </p>
                   )}
                   {orderMode === "livraison" && (
                     <>
                       <p>
-                        <strong>Zone :</strong> {selectedZone?.name}{" "}
-                        {isEinguellaFreeNow ? "(GRATUIT)" : `(+${deliveryFee} FDJ)`}
+                        <strong>{t.cart.zone}</strong> {selectedZone?.name}{" "}
+                        {isEinguellaFreeNow ? `(${t.common.free})` : `(+${price(deliveryFee)})`}
                       </p>
                       <p>
-                        <strong>Adresse :</strong> {deliveryAddress}
+                        <strong>{t.cart.addressLabel}</strong> {deliveryAddress}
                       </p>
                     </>
                   )}
                   {orderMode === "en_route" && (
                     <p>
-                      <strong>Heure de retrait :</strong> {pickupTime}
+                      <strong>{t.cart.pickupLabel}</strong> {pickupTime}
                     </p>
                   )}
                   <p>
-                    <strong>Téléphone :</strong> +253 {customerPhone.replace(/\s+/g, "").trim()}
+                    <strong>{t.cart.phoneLabel}</strong> +253 {customerPhone.replace(/\s+/g, "").trim()}
                   </p>
                   {customerName && (
                     <p>
-                      <strong>Nom :</strong> {customerName}
+                      <strong>{t.cart.nameLabel}</strong> {customerName}
                     </p>
                   )}
                   <p>
-                    <strong>Destination WhatsApp :</strong> {primaryBranch.displayPhone}
+                    <strong>{t.cart.whatsappDestination}</strong> {primaryBranch.displayPhone}
                   </p>
                   {instructions && (
                     <p className="text-muted pt-1 border-t border-border/40 mt-1">
-                      <em>Note :</em> {instructions}
+                      <em>{t.cart.note}</em> {instructions}
                     </p>
                   )}
                 </div>
@@ -1225,7 +1222,7 @@ export function CartDrawer() {
               {/* Liste des Plats Commandés */}
               <div className="bg-surface-hover/40 border border-border rounded-2xl p-4 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Plats commandés ({totalItemsCount}) :
+                  {t.cart.orderedItems(totalItemsCount)}
                 </p>
                 <div className="divide-y divide-border/60">
                   {items.map((item) => (
@@ -1244,7 +1241,7 @@ export function CartDrawer() {
                         <p className="text-primary-600 text-[10px] font-semibold">📍 {item.branch.name}</p>
                       </div>
                       <span className="font-bold text-foreground shrink-0">
-                        {item.totalPrice.toLocaleString("fr-FR")} FDJ
+                        {price(item.totalPrice)}
                       </span>
                     </div>
                   ))}
@@ -1256,7 +1253,7 @@ export function CartDrawer() {
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
                     <Wallet className="w-4 h-4 text-primary-600" />
-                    <span>Mode de paiement</span>
+                    <span>{t.cart.paymentMode}</span>
                     <RequiredDot />
                   </label>
                   {selectedPayment && (
@@ -1267,7 +1264,7 @@ export function CartDrawer() {
                 </div>
 
                 <p className="text-[11px] text-muted">
-                  Sélectionnez le moyen de paiement local que vous utiliserez :
+                  {t.cart.paymentHint}
                 </p>
 
                 {/* Message d'erreur si l'utilisateur essaie d'envoyer sans choisir un moyen de paiement */}
@@ -1323,7 +1320,7 @@ export function CartDrawer() {
                             {method.name}
                           </p>
                           <p className="text-[10px] text-muted truncate mt-0.5">
-                            {method.desc}
+                            {t.payments[method.id] ?? method.desc}
                           </p>
                         </div>
                       </button>
@@ -1333,7 +1330,7 @@ export function CartDrawer() {
 
                 {/* Note explicative */}
                 <p className="text-[11px] text-muted pt-1">
-                  ℹ️ Le règlement s&apos;effectuera via votre application mobile habituelle lors de la livraison ou au comptoir.
+                  {t.cart.paymentNote}
                 </p>
               </div>
 
@@ -1352,7 +1349,7 @@ export function CartDrawer() {
                   <span>
                     {submitError}
                     <span className="block font-normal mt-1">
-                      Modifiez votre panier puis réessayez.
+                      {t.cart.editCartRetry}
                     </span>
                   </span>
                 </div>
@@ -1363,15 +1360,15 @@ export function CartDrawer() {
                 <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs sm:text-sm space-y-2 animate-in zoom-in-95">
                   <div className="flex items-center gap-2 font-bold">
                     <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    <span>Commande transmise vers WhatsApp ({primaryBranch.name}) !</span>
+                    <span>{t.cart.sentTitle(primaryBranch.name)}</span>
                   </div>
                   {serverOrder && (
                     <p className="text-xs font-bold">
-                      Référence de commande : #{serverOrder.reference}
+                      {t.cart.reference(serverOrder.reference)}
                     </p>
                   )}
                   <p className="text-xs text-muted">
-                    L&apos;équipe NAAN STOP {primaryBranch.name} va valider votre commande dans les plus brefs délais.
+                    {t.cart.sentText(siteSettings.name, primaryBranch.name)}
                   </p>
                   <button
                     type="button"
@@ -1385,7 +1382,7 @@ export function CartDrawer() {
                     }}
                     className="w-full mt-2 py-2 px-4 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors cursor-pointer"
                   >
-                    Vider le panier et terminer
+                    {t.cart.finish}
                   </button>
                 </div>
               )}
@@ -1402,9 +1399,9 @@ export function CartDrawer() {
             {/* Décomposition Financière */}
             <div className="space-y-1.5 text-xs sm:text-sm">
               <div className="flex justify-between text-muted">
-                <span>Sous-total des produits</span>
+                <span>{t.cart.subtotal}</span>
                 <span className="font-semibold text-foreground">
-                  {subtotal.toLocaleString("fr-FR")} FDJ
+                  {price(subtotal)}
                 </span>
               </div>
 
@@ -1412,26 +1409,23 @@ export function CartDrawer() {
               {step !== "cart" && orderMode === "livraison" && (
                 <div className="flex justify-between text-muted">
                   <span>
-                    Frais de livraison {selectedZone ? `(${selectedZone.name})` : ""}
+                    {t.cart.deliveryFee} {selectedZone ? `(${selectedZone.name})` : ""}
                   </span>
                   <span className="font-semibold text-primary-600">
                     {selectedZone
                       ? isEinguellaFreeNow
-                        ? "0 FDJ (GRATUIT)"
-                        : `+${deliveryFee.toLocaleString("fr-FR")} FDJ`
-                      : "À sélectionner"}
+                        ? `${price(0)} (${t.common.free})`
+                        : `+${price(deliveryFee)}`
+                      : t.cart.toSelect}
                   </span>
                 </div>
               )}
 
               {/* Total final */}
               <div className="flex justify-between text-base font-black text-foreground pt-2 border-t border-border">
-                <span>Total à régler</span>
+                <span>{t.cart.totalToPay}</span>
                 <span className="text-xl text-primary-600">
-                  {(step === "cart"
-                    ? subtotal
-                    : serverOrder?.total ?? finalTotal
-                  ).toLocaleString("fr-FR")} FDJ
+                  {price(step === "cart" ? subtotal : serverOrder?.total ?? finalTotal)}
                 </span>
               </div>
             </div>
@@ -1443,7 +1437,7 @@ export function CartDrawer() {
                 onClick={() => navigateToStep("mode")}
                 className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
-                <span>PASSER LA COMMANDE</span>
+                <span>{t.cart.checkout}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
@@ -1454,7 +1448,7 @@ export function CartDrawer() {
                 onClick={handleProceedToSummary}
                 className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
-                <span>VOIR LE RÉCAPITULATIF</span>
+                <span>{t.cart.seeSummary}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
@@ -1473,8 +1467,8 @@ export function CartDrawer() {
                 )}
                 <span>
                   {isSubmitting
-                    ? "Enregistrement de la commande…"
-                    : `Envoyer sur WhatsApp (${primaryBranch.name})`}
+                    ? t.cart.saving
+                    : t.cart.sendWhatsapp(primaryBranch.name)}
                 </span>
               </button>
             )}

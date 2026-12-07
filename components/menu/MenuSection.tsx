@@ -6,9 +6,11 @@ import { Product } from "@/types";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { ProductCard } from "./ProductCard";
 import { ProductModal } from "./ProductModal";
+import { useI18n } from "@/lib/i18n/useI18n";
 
 export function MenuSection() {
   const { categories, products, isHydrated, dataSource } = useRestaurantData();
+  const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -45,10 +47,10 @@ export function MenuSection() {
         {/* En-tête de section */}
         <div className="text-center mb-12">
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-4">
-            Notre Menu
+            {t.menu.title}
           </h2>
           <p className="text-muted max-w-2xl mx-auto">
-            Découvrez nos spécialités préparées à la commande avec des ingrédients frais.
+            {t.menu.subtitle}
           </p>
         </div>
 
@@ -62,7 +64,7 @@ export function MenuSection() {
             </div>
             <input
               type="text"
-              placeholder="Rechercher un plat (ex: burger, tacos...)"
+              placeholder={t.menu.searchPlaceholder}
               className="block w-full pl-12 pr-4 py-4 bg-surface border border-border rounded-full text-foreground placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent shadow-sm transition-all"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -81,7 +83,7 @@ export function MenuSection() {
                   : "bg-surface text-muted border-border hover:bg-border/50"
               }`}
             >
-              Tous
+              {t.menu.all}
             </button>
 
             {/* Catégories dynamiques respectant le nouvel ordre d'affichage */}
@@ -107,7 +109,7 @@ export function MenuSection() {
           <div
             className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4"
             aria-busy="true"
-            aria-label="Chargement du menu"
+            aria-label={t.menu.loading}
           >
             {Array.from({ length: 8 }).map((_, i) => (
               <div
@@ -137,12 +139,12 @@ export function MenuSection() {
           <div className="text-center py-20 bg-surface rounded-2xl border border-border border-dashed">
             <div className="text-5xl mb-4">🔍</div>
             <h3 className="text-xl font-bold text-foreground mb-2">
-              Aucun plat trouvé
+              {t.menu.noResults}
             </h3>
             <p className="text-muted">
               {searchQuery
-                ? <>Nous n’avons pas trouvé de plat correspondant à votre recherche « {searchQuery} ».</>
-                : <>Aucun plat n’est disponible dans cette catégorie pour le moment.</>}
+                ? t.menu.noResultsSearch(searchQuery)
+                : t.menu.noResultsCategory}
             </p>
             <button
               type="button"
@@ -152,7 +154,7 @@ export function MenuSection() {
               }}
               className="mt-6 px-6 py-2 bg-primary-100 text-primary-700 rounded-full font-medium hover:bg-primary-200 transition-colors"
             >
-              Réinitialiser la recherche
+              {t.menu.resetSearch}
             </button>
           </div>
         )}

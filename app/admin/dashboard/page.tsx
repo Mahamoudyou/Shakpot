@@ -11,7 +11,6 @@ import {
   Tag,
   UtensilsCrossed,
   Sparkles,
-  Store,
   CheckCircle2,
   AlertCircle,
   ClipboardList,
@@ -19,12 +18,13 @@ import {
 import { Category, Product, VariationGroup } from "@/types";
 import { createClient } from "@/lib/supabase/client";
 import { useRestaurantData, ActionResult } from "@/lib/context/RestaurantContext";
-import { RESTAURANT_INFO, isSupabaseConfigured } from "@/lib/config";
-import { BRANCHES } from "@/data/deliveryZones";
+import { isSupabaseConfigured } from "@/lib/config";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { CategoriesTab } from "@/components/admin/CategoriesTab";
 import { VariationsTab } from "@/components/admin/VariationsTab";
 import { MenuTab } from "@/components/admin/MenuTab";
 import { OrdersTab } from "@/components/admin/OrdersTab";
+import { SettingsTab } from "@/components/admin/settings/SettingsTab";
 import { useAdminSession, canManageMenu } from "@/components/admin/AdminSession";
 
 type MainTab = "dashboard" | "orders" | "products" | "settings";
@@ -39,6 +39,7 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const session = useAdminSession();
   const isMenuManager = canManageMenu(session?.role);
+  const { settings: siteSettings } = useSiteSettings();
 
   const [activeTab, setActiveTab] = useState<MainTab>("orders");
   const [productSubTab, setProductSubTab] = useState<ProductSubTab>(
@@ -239,7 +240,7 @@ export default function AdminDashboardPage() {
                   Tableau de bord
                 </h1>
                 <p className="text-sm text-muted mt-0.5">
-                  Vue d&apos;ensemble des activités et données du restaurant NAAN STOP.
+                  Vue d&apos;ensemble des activités et données du restaurant {siteSettings.name}.
                 </p>
               </div>
 
@@ -408,65 +409,8 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* ==================== VUE 4 : PARAMÈTRES ==================== */}
-          {activeTab === "settings" && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <div className="bg-surface p-6 rounded-2xl border border-border">
-                <h1 className="text-2xl font-black text-foreground tracking-tight">
-                  Paramètres du Restaurant
-                </h1>
-                <p className="text-sm text-muted mt-0.5">
-                  Configuration générale de l&apos;établissement NAAN STOP.
-                </p>
-              </div>
-
-              <div className="bg-surface p-6 rounded-2xl border border-border space-y-4">
-                <div className="flex items-center gap-3 pb-3 border-b border-border">
-                  <Store className="w-5 h-5 text-emerald-600" />
-                  <h3 className="font-bold text-foreground">Informations de contact</h3>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <span className="text-xs text-muted block">Nom de l&apos;établissement</span>
-                    <span className="font-bold text-foreground">{RESTAURANT_INFO.fullName}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-muted block">Numéro principal</span>
-                    <span className="font-bold text-emerald-600 font-mono">{RESTAURANT_INFO.mainPhoneDisplay}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-muted block">Localisation</span>
-                    <span className="font-bold text-foreground">{RESTAURANT_INFO.city}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-muted block">Devise</span>
-                    <span className="font-bold text-foreground">{RESTAURANT_INFO.currencyLabel}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-surface p-6 rounded-2xl border border-border space-y-4">
-                <div className="flex items-center gap-3 pb-3 border-b border-border">
-                  <Store className="w-5 h-5 text-emerald-600" />
-                  <h3 className="font-bold text-foreground">Branches & numéros WhatsApp de commande</h3>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                  {BRANCHES.map((branch) => (
-                    <div key={branch.id}>
-                      <span className="text-xs text-muted block">{branch.name}</span>
-                      <span className="font-bold text-emerald-600 font-mono">{branch.displayPhone}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-muted">
-                  Ces informations sont définies dans <code>lib/config.ts</code> et{" "}
-                  <code>data/deliveryZones.ts</code> (et dans les tables <code>branches</code> /{" "}
-                  <code>delivery_zones</code> de Supabase pour les tarifs de livraison).
-                </p>
-              </div>
-            </div>
-          )}
+          {/* ==================== VUE 4 : PARAMÈTRES (ONGLETS) ==================== */}
+          {activeTab === "settings" && <SettingsTab canEdit={isMenuManager} onNotify={showToast} />}
 
         </div>
       </div>

@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { AdminSessionProvider, AdminUser, ROLE_LABELS } from "@/components/admin/AdminSession";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 
 type SessionState =
   | { status: "loading" }
@@ -24,6 +25,7 @@ export default function AdminLayout({
   const isLoginPage = pathname === "/admin/login";
 
   const [session, setSession] = useState<SessionState>({ status: "loading" });
+  const siteName = useSiteSettings().settings.name;
 
   useEffect(() => {
     if (isLoginPage) return;
@@ -165,7 +167,7 @@ export default function AdminLayout({
             {/* Nom du restaurant (retour au site) */}
             <Link href="/" className="flex items-center group flex-shrink-0">
               <span className="text-lg sm:text-xl font-black text-foreground tracking-tight group-hover:text-primary-600 transition-colors">
-                NAAN STOP
+                {siteName}
               </span>
             </Link>
 

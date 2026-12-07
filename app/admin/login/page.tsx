@@ -7,6 +7,7 @@ import { Lock, Mail, ArrowLeft } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 
 function translateAuthError(message: string): string {
   const m = message.toLowerCase();
@@ -24,6 +25,7 @@ export default function AdminLoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const supabaseReady = isSupabaseConfigured();
+  const { settings } = useSiteSettings();
 
   const handleLogin = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -98,7 +100,7 @@ export default function AdminLoginPage() {
           </div>
           <h1 className="text-2xl font-bold text-foreground">Accès Restreint</h1>
           <p className="text-sm text-muted mt-2">
-            Connectez-vous pour accéder à l&apos;administration de NAAN STOP.
+            Connectez-vous pour accéder à l&apos;administration de {settings.name}.
           </p>
         </div>
 
