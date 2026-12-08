@@ -3,7 +3,7 @@ import { fetchSiteSettings } from "@/lib/siteSettings.server";
 import { DEFAULT_SITE_SETTINGS, appIconSource, appIconVersion, siteTitle } from "@/lib/siteSettings";
 import { APP_ICON_VARIANTS, AppIconVariant } from "@/lib/seo";
 
-const FILE_PATTERN = /^(180|192|512|maskable)-([a-z0-9]{1,16})\.png$/;
+const FILE_PATTERN = /^(48|180|192|512|maskable)-([a-z0-9]{1,16})\.png$/;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
 const SUPPORTED_TYPES: Record<string, string> = {
   "image/png": "image/png",

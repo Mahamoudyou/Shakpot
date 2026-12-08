@@ -15,6 +15,11 @@ const supabaseHost = (() => {
 const nextConfig: NextConfig = {
   devIndicators: false,
   allowedDevOrigins: ["192.168.1.115", "localhost", "127.0.0.1"],
+  // /favicon.ico (demandé directement par certains navigateurs et services) : icône du restaurant
+  // générée depuis Paramètres → SEO → Favicon, au lieu de l'icône par défaut de l'hébergeur.
+  async rewrites() {
+    return [{ source: "/favicon.ico", destination: "/app-icon/48-current.png" }];
+  },
   images: {
     remotePatterns: [
       {

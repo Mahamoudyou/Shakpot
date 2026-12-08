@@ -90,6 +90,7 @@ export function shortHash(value: string): string {
 
 /** Tailles d'icônes générées pour l'application installée (Android, iOS, navigateurs). */
 export const APP_ICON_VARIANTS = {
+  "48": { size: 48, maskable: false },
   "180": { size: 180, maskable: false },
   "192": { size: 192, maskable: false },
   "512": { size: 512, maskable: false },
