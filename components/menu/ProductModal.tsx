@@ -6,7 +6,7 @@ import { X, Plus, Minus, MapPin, ShoppingBag, Check, AlertCircle, Lock } from "l
 import { Product, SelectedOption, VariationGroup } from "@/types";
 import { useCart } from "@/lib/context/CartContext";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
-import { BRANCHES } from "@/data/deliveryZones";
+import { useDelivery } from "@/lib/context/DeliveryContext";
 import { useI18n } from "@/lib/i18n/useI18n";
 
 interface ProductModalProps {
@@ -35,6 +35,7 @@ function RequiredDot() {
 export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const { addItem, lockedBranch } = useCart();
   const { variations } = useRestaurantData();
+  const { activeBranches } = useDelivery();
   const { t, price } = useI18n();
 
   // Le composant est remonté pour chaque produit (key={product.id} dans MenuSection) :
@@ -179,7 +180,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
       return;
     }
 
-    const branchObj = BRANCHES.find((b) => b.id === selectedBranch);
+    const branchObj = activeBranches.find((b) => b.id === selectedBranch);
     if (!branchObj) {
       setValidationError(t.product.errorInvalidBranch);
       return;
@@ -353,7 +354,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
           {/* Badges en haut à gauche */}
           <div className="absolute top-4 left-4 flex flex-col gap-1.5 items-start">
             {product.is_promotion && (
-              <div className="bg-primary-600 text-white text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-md">
+              <div className="bg-primary-600 text-on-primary text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-md">
                 {t.product.specialOffer}
               </div>
             )}
@@ -409,8 +410,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 <RequiredDot />
               </label>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {BRANCHES.map((branch) => {
+            <div className={`grid gap-2 ${activeBranches.length === 1 ? "grid-cols-1" : activeBranches.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
+              {activeBranches.map((branch) => {
                 const isSelected = selectedBranch === branch.id;
                 const isDisabled = Boolean(lockedBranch && lockedBranch.id !== branch.id);
                 return (
@@ -602,7 +603,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 ? "bg-muted text-muted-foreground shadow-none"
                 : isAdded
                 ? "bg-emerald-600 text-white shadow-emerald-600/25"
-                : "bg-primary-600 hover:bg-primary-700 text-white shadow-primary-600/25"
+                : "bg-primary-600 hover:bg-primary-700 text-on-primary shadow-primary-600/25"
             }`}
           >
             {!isAvailable ? (

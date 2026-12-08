@@ -111,9 +111,11 @@ export const fr = {
 
   footer: {
     tagline: "Fast-Food & Grillades • Djibouti",
-    address: "Djibouti-ville : Centre-Ville, EINGUELLA et Balbala",
     openingHours: "Heures d'ouverture",
     openNow: "Ouvert actuellement",
+    closedNow: "Fermé actuellement",
+    dayClosed: "Fermé",
+    open24: "24 h/24",
     days: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
     yourCart: "Votre Panier",
     cartReady: "Vos plats sélectionnés sont prêts pour la commande",
@@ -124,6 +126,23 @@ export const fr = {
     discover: "Découvrir nos plats →",
     terms: "Conditions d'utilisation",
     rights: "All Rights Reserved",
+  },
+
+  closed: {
+    title: "Nous sommes fermés",
+    exceptionalTitle: "Fermeture exceptionnelle",
+    currentlyClosed: "Nous sommes actuellement fermés. Les commandes en ligne reprendront à la réouverture.",
+    closedToday: "Nous sommes fermés aujourd'hui. Les commandes en ligne reprendront à la réouverture.",
+    exceptional: (start: string, end: string, reason: string) =>
+      `Nous sommes désolés ! Notre restaurant est exceptionnellement fermé ${
+        start === end ? `le ${start}` : `du ${start} au ${end}`
+      }${reason ? ` pour ${reason}` : ""}. Nous vous prions de nous excuser pour ce désagrément et serons ravis de vous retrouver dès notre réouverture.`,
+    reopening: "Réouverture",
+    nextOpening: (day: string, time: string) => `${day} à ${time}`,
+    today: "aujourd'hui",
+    tomorrow: "demain",
+    hoursTitle: "Horaires d'ouverture :",
+    admin: "Administration",
   },
 
   cartBar: {
@@ -157,18 +176,22 @@ export const fr = {
     delivery: "Livraison",
     takeaway: "À emporter",
     selectModeTitle: "Sélectionnez comment recevoir vos plats",
-    selectModeText: (a: string, b: string, c: string) =>
-      `Cliquez sur ${a}, ${b} ou ${c} ci-dessus pour afficher le formulaire correspondant.`,
+    selectModeText: (modes: string[]) =>
+      `Cliquez sur ${modes.length > 1 ? `${modes.slice(0, -1).join(", ")} ou ${modes[modes.length - 1]}` : modes[0] ?? ""} ci-dessus pour afficher le formulaire correspondant.`,
     dineInHeader: (branch: string) => `Commande à table — Restaurant ${branch}`,
     deliveryHeader: (branch: string) => `Livraison à domicile — Branche ${branch}`,
     takeawayHeader: (branch: string) => `Commande à emporter — Comptoir ${branch}`,
-    freeLunchOffer: "OFFRE MIDI : LIVRAISON GRATUITE !",
+    freeDeliveryNow: "LIVRAISON GRATUITE EN CE MOMENT !",
     yourName: "Votre nom (facultatif)",
     phone: "Numéro de téléphone",
     tableNumber: "Numéro de table",
     digits: "(chiffres)",
     deliveryZone: "Zone de livraison desservie",
-    freeHours: "GRATUIT (11h-15h)",
+    freeHours: (start: string, end: string) => `GRATUIT (${start}-${end})`,
+    deliveryUnavailable: (branch: string) =>
+      `La livraison n'est pas disponible pour la branche ${branch}. Choisissez un autre mode de commande.`,
+    branchUnavailable: (branch: string) =>
+      `La branche ${branch} n'est plus disponible. Videz votre panier puis choisissez une autre branche.`,
     selectZone: "-- Sélectionnez votre zone de livraison --",
     zonesServedBy: "Zones desservies par la branche",
     address: "Adresse ou repère précis",
@@ -187,6 +210,7 @@ export const fr = {
     instructionsPlaceholder: "Préférences alimentaires, sans piment, allergies, sauces à part...",
 
     errorMode: "Veuillez choisir un mode de commande ci-dessus",
+    noModes: "La commande en ligne n'est pas disponible pour le moment. Merci de contacter directement le restaurant.",
     errorPhoneEmpty: "Veuillez saisir votre numéro de téléphone",
     errorPhoneFormat: "Le numéro doit comporter exactement 8 chiffres et commencer par 77 (ex: 77123456)",
     errorTableEmpty: "Veuillez indiquer votre numéro de table",
@@ -264,7 +288,8 @@ export const fr = {
     deliveryZone: "Zone de livraison",
     exactAddress: "Adresse exacte",
     deliveryFee: "Frais de livraison",
-    freeEinguella: "GRATUIT (Offre spéciale EINGUELLA 11h-15h) 🎉",
+    freeOffer: (branch: string, start: string, end: string) =>
+      `GRATUIT (Offre spéciale ${branch} ${start}-${end}) 🎉`,
     pickupTime: "Heure de retrait souhaitée",
     itemsDetail: "DÉTAIL DES ARTICLES COMMANDÉS",
     quantity: "Quantité",

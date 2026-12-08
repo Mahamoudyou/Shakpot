@@ -18,8 +18,66 @@ export function Hero() {
     }
   };
 
+  // Thème « Minimal » ou « Grid » (Paramètres → Apparence) : en-tête de page compact
+  if (settings.layoutTheme !== "modern") {
+    const isGrid = settings.layoutTheme === "grid";
+    return (
+      <section
+        data-layout-theme={settings.layoutTheme}
+        className={`relative isolate overflow-hidden ${
+          isGrid
+            ? "bg-gradient-to-br from-primary-600 via-primary-700 to-secondary-600 text-on-primary py-14 md:py-20"
+            : "bg-background py-12 md:py-16 border-b border-border"
+        }`}
+      >
+        {isGrid && settings.coverUrl && (
+          <div className="absolute inset-0 -z-10 pointer-events-none" aria-hidden="true">
+            <Image src={settings.coverUrl} alt="" fill priority sizes="100vw" className="object-cover opacity-25 mix-blend-overlay" />
+          </div>
+        )}
+        <div className="container mx-auto px-4 text-center max-w-3xl">
+          <p
+            className={`text-xs md:text-sm font-semibold uppercase tracking-[0.2em] mb-4 ${
+              isGrid ? "opacity-90" : "text-primary-600"
+            }`}
+          >
+            {t.hero.tagline}
+          </p>
+          <h1
+            className={`font-black tracking-tight leading-[1.1] mb-8 ${
+              isGrid ? "text-4xl sm:text-5xl md:text-6xl" : "text-3xl sm:text-4xl md:text-5xl text-foreground"
+            }`}
+          >
+            {t.hero.titleStart} <span className={isGrid ? "underline decoration-secondary-400 decoration-4 underline-offset-8" : "text-primary-600"}>{t.hero.titleHighlight}</span>
+          </h1>
+          <a
+            href="#menu"
+            onClick={handleScrollToMenu}
+            className={`inline-flex items-center justify-center px-8 py-3.5 text-base font-bold rounded-full transition-all cursor-pointer w-full sm:w-auto ${
+              isGrid
+                ? "bg-white text-slate-900 shadow-xl hover:-translate-y-0.5"
+                : "bg-primary-600 text-on-primary hover:bg-primary-700 shadow-md"
+            }`}
+          >
+            <ShoppingBag className="w-5 h-5 mr-2.5" />
+            <span>{t.hero.orderNow}</span>
+          </a>
+          <div
+            className={`mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs sm:text-sm ${
+              isGrid ? "opacity-90" : "text-muted"
+            }`}
+          >
+            <span className="flex items-center gap-2"><Clock className="w-4 h-4" /> {t.hero.deliveryIn} <strong>~30 min</strong></span>
+            <span className="flex items-center gap-2"><ShieldCheck className="w-4 h-4" /> {t.hero.halalMeat} <strong>100% Halal</strong></span>
+            <span className="flex items-center gap-2"><Sparkles className="w-4 h-4" /> {t.hero.payment} <strong>D-Money & Cash</strong></span>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section className="relative isolate overflow-hidden bg-gradient-to-b from-background via-surface/40 to-background pt-8 md:pt-16 lg:pt-20 pb-16 lg:pb-24">
+    <section data-layout-theme="modern" className="relative isolate overflow-hidden bg-gradient-to-b from-background via-surface/40 to-background pt-8 md:pt-16 lg:pt-20 pb-16 lg:pb-24">
       {/* Image de couverture (Paramètres → Général), voilée pour garder le texte lisible */}
       {settings.coverUrl && (
         <div className="absolute inset-0 -z-20 pointer-events-none" aria-hidden="true">
@@ -50,7 +108,7 @@ export function Hero() {
             {/* Titre Principal */}
             <h1 className="text-4xl sm:text-5xl md:text-6xl xl:text-7xl font-black tracking-tight text-foreground leading-[1.08] mb-8">
               {t.hero.titleStart} <br className="hidden sm:inline" />
-              <span className="bg-gradient-to-r from-primary-600 via-rose-500 to-amber-500 bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-primary-600 via-primary-500 to-accent-500 bg-clip-text text-transparent">
                 {t.hero.titleHighlight}
               </span>
             </h1>
@@ -60,7 +118,7 @@ export function Hero() {
               <a 
                 href="#menu" 
                 onClick={handleScrollToMenu}
-                className="group relative inline-flex items-center justify-center px-9 py-4 text-base md:text-lg font-bold text-white bg-primary-600 rounded-full overflow-hidden shadow-xl shadow-primary-600/30 hover:shadow-primary-600/50 hover:bg-primary-700 transition-all duration-300 w-full sm:w-auto transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                className="group relative inline-flex items-center justify-center px-9 py-4 text-base md:text-lg font-bold text-on-primary bg-primary-600 rounded-full overflow-hidden shadow-xl shadow-primary-600/30 hover:shadow-primary-600/50 hover:bg-primary-700 transition-all duration-300 w-full sm:w-auto transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
                 <ShoppingBag className="w-5 h-5 mr-2.5 transition-transform group-hover:scale-110" />
                 <span>{t.hero.orderNow}</span>
@@ -78,7 +136,7 @@ export function Hero() {
                 <span>{t.hero.halalMeat} <strong className="text-foreground">100% Halal</strong></span>
               </div>
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500 flex-shrink-0" />
+                <Sparkles className="w-4 h-4 text-accent-500 flex-shrink-0" />
                 <span>{t.hero.payment} <strong className="text-foreground">D-Money & Cash</strong></span>
               </div>
             </div>
@@ -89,7 +147,7 @@ export function Hero() {
           <div className="lg:col-span-6 relative flex items-center justify-center py-6 lg:py-0">
             
             {/* Halo lumineux avec pulsation d'ambiance */}
-            <div className="absolute w-72 h-72 sm:w-96 sm:h-96 md:w-[460px] md:h-[460px] rounded-full bg-gradient-to-tr from-primary-500/25 via-amber-400/20 to-rose-500/10 blur-2xl animate-pulse-glow pointer-events-none" />
+            <div className="absolute w-72 h-72 sm:w-96 sm:h-96 md:w-[460px] md:h-[460px] rounded-full bg-gradient-to-tr from-primary-500/25 via-accent-400/20 to-primary-500/10 blur-2xl animate-pulse-glow pointer-events-none" />
 
             {/* Cercle d'arrière-plan stylisé */}
             <div className="relative w-72 h-72 sm:w-96 sm:h-96 md:w-[440px] md:h-[440px] rounded-full bg-gradient-to-b from-surface/90 via-surface/40 to-transparent p-1 border border-border/60 shadow-2xl flex items-center justify-center backdrop-blur-sm">
@@ -102,7 +160,7 @@ export function Hero() {
                   width={600}
                   height={600}
                   priority
-                  className="object-contain filter drop-shadow-[0_25px_35px_rgba(0,0,0,0.35)] dark:drop-shadow-[0_25px_35px_rgba(225,29,72,0.25)] select-none pointer-events-none rounded-3xl"
+                  className="object-contain filter drop-shadow-[0_25px_35px_rgba(0,0,0,0.35)] dark:drop-shadow-[0_25px_35px_var(--brand-glow)] select-none pointer-events-none rounded-3xl"
                 />
               </div>
 
@@ -110,7 +168,7 @@ export function Hero() {
 
             {/* Badge Flottant 1 : Livraison Express (Haut Gauche) */}
             <div className="absolute -top-2 -left-2 sm:top-4 sm:left-2 md:top-8 md:-left-4 bg-surface/90 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl shadow-xl border border-border/80 flex items-center gap-3.5 animate-float z-20 hover:scale-105 transition-transform duration-300">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-rose-600 flex items-center justify-center text-white shadow-md shadow-primary-500/30">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center text-on-primary shadow-md shadow-primary-500/30">
                 <Clock className="w-5 h-5" />
               </div>
               <div>

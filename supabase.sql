@@ -1,6 +1,30 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.4 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.8 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.8 :
+--   * Paramètres → Livraison → Livraison gratuite : interrupteur général (restaurants.free_delivery_enabled)
+--     et créneau PAR BRANCHE (branches.free_delivery_enabled / free_delivery_start / free_delivery_end,
+--     en minutes depuis minuit, heure locale du restaurant ; un créneau peut traverser minuit)
+--   * RPC admin_save_free_delivery ; fonctions minute_in_window / branch_free_delivery_now
+--   * create_order_with_items : frais à 0 pendant le créneau de la branche (remplace l'ancien créneau
+--     par zone delivery_zones.free_hour_start / free_hour_end, migré une seule fois puis ignoré)
+-- V5.7 :
+--   * Paramètres → Livraison : activation de la livraison PAR BRANCHE (branches.delivery_enabled),
+--     zones avec description, RPC admin_set_branch_delivery / admin_save_delivery_zone / admin_delete_delivery_zone
+--   * create_order_with_items : en livraison, branche obligatoire, livraison activée pour la branche
+--     et zone appartenant strictement à cette branche
+--   * Seeds des branches et des zones non destructifs (ne réécrasent plus les réglages de l'administration)
+--   * Realtime sur branches et delivery_zones
+-- V5.6 :
+--   * Paramètres → Entreprise : adresses et téléphones du pied de page, fermeture exceptionnelle,
+--     fuseau horaire, horaires d'ouverture, modes de commande (livraison / sur place / à emporter)
+--   * create_order_with_items refuse les commandes hors horaires, pendant une fermeture
+--     exceptionnelle ou pour un mode désactivé ; livraison gratuite calculée dans le fuseau du restaurant
+--   * RPC admin_update_restaurant_company + fonction publique restaurant_closed_reason
+---- V5.5 :
+--   * Paramètres → Apparence : mode d'affichage, style d'en-tête, thème par défaut, palette de couleurs
+--     + RPC admin_update_restaurant_appearance
 --
 -- V5.4 :
 --   * Devises : FDJ, USD, CAD, GBP, ETB, SOS, EUR, XOF, XAF (affichage uniquement, aucune conversion)
@@ -62,6 +86,30 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS social_links JSONB;
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
 -- V5.4 : pays du téléphone principal (code ISO à 2 lettres, ex. « DJ »)
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS phone_country TEXT;
+-- V5.5 : Paramètres → Apparence (valeurs par défaut = apparence actuelle du site)
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS display_mode TEXT DEFAULT 'light';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS header_style TEXT DEFAULT 'modern';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS layout_theme TEXT DEFAULT 'modern';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS primary_color TEXT DEFAULT '#e11d48';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS secondary_color TEXT DEFAULT '#eab308';
+-- V5.6 : Paramètres → Entreprise
+-- Adresses (tableau de textes) et numéros [{label, number}] affichés dans le pied de page.
+-- NULL = jamais configuré (valeurs initiales reprises du site ci-dessous).
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS company_addresses JSONB;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS company_phones JSONB;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS closure_enabled BOOLEAN DEFAULT false;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS closure_start DATE;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS closure_end DATE;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS closure_reason TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS timezone TEXT DEFAULT 'Africa/Djibouti';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS opening_hours_enabled BOOLEAN DEFAULT false;
+-- 7 jours (lundi → dimanche) : [{closed, open "HH:MM", close "HH:MM"}]
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS opening_hours JSONB;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS service_delivery BOOLEAN DEFAULT true;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS service_dine_in BOOLEAN DEFAULT true;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS service_takeaway BOOLEAN DEFAULT true;
+-- V5.8 : interrupteur général de la livraison gratuite (créneaux par branche dans public.branches)
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS free_delivery_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Insertion idempotente du restaurant principal.
 -- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
@@ -76,6 +124,14 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
+-- V5.6 : reprise en base des coordonnées et horaires jusqu'ici écrits en dur dans le pied de page
+-- (une seule fois : uniquement si l'onglet Entreprise n'a jamais été enregistré).
+UPDATE public.restaurants
+SET company_addresses = '["Djibouti-ville : Centre-Ville, EINGUELLA et Balbala"]'::jsonb,
+    company_phones = '[{"label":"EINGUELLA","number":"+25377711448"},{"label":"BALBALA 11","number":"+25377028142"},{"label":"BALBALA NOC","number":"+25377239952"}]'::jsonb,
+    opening_hours = '[{"closed":false,"open":"10:00","close":"00:00"},{"closed":false,"open":"10:00","close":"00:00"},{"closed":false,"open":"10:00","close":"00:00"},{"closed":false,"open":"10:00","close":"00:00"},{"closed":false,"open":"17:00","close":"00:00"},{"closed":false,"open":"10:00","close":"00:00"},{"closed":false,"open":"10:00","close":"00:00"}]'::jsonb,
+    opening_hours_enabled = true
+WHERE id = '00000000-0000-0000-0000-000000000001' AND company_addresses IS NULL;
 -- Valeurs initiales des nouveaux paramètres (uniquement si jamais renseignés : non destructif)
 UPDATE public.restaurants
 SET description = 'Découvrez NAAN STOP, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.'
@@ -120,15 +176,31 @@ CREATE TABLE IF NOT EXISTS public.branches (
   CONSTRAINT unique_branch_slug_per_restaurant UNIQUE (restaurant_id, slug)
 );
 
+-- V5.7 : livraison activée / désactivée par branche (Paramètres → Livraison)
+ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS delivery_enabled BOOLEAN NOT NULL DEFAULT true;
+-- V5.8 : livraison gratuite par branche (créneau en minutes depuis minuit, heure locale du restaurant ;
+-- début > fin = créneau qui traverse minuit ; début = fin = toute la journée)
+ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS free_delivery_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS free_delivery_start SMALLINT;
+ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS free_delivery_end SMALLINT;
+DO $branch_free_checks$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'branches_free_delivery_window_check') THEN
+    ALTER TABLE public.branches ADD CONSTRAINT branches_free_delivery_window_check CHECK (
+      (free_delivery_start IS NULL OR free_delivery_start BETWEEN 0 AND 1439)
+      AND (free_delivery_end IS NULL OR free_delivery_end BETWEEN 0 AND 1439)
+      AND (NOT free_delivery_enabled OR (free_delivery_start IS NOT NULL AND free_delivery_end IS NOT NULL))
+    );
+  END IF;
+END $branch_free_checks$;
+
 INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
 VALUES
   ('00000000-0000-0000-0000-000000000001', 'einguella', 'EINGUELLA', '25377711448', '+253 77 71 14 48', true),
   ('00000000-0000-0000-0000-000000000001', 'balbala_11', 'BALBALA 11', '25377028142', '+253 77 02 81 42', true),
   ('00000000-0000-0000-0000-000000000001', 'balbala_noc', 'BALBALA NOC', '25377239952', '+253 77 23 99 52', true)
-ON CONFLICT (restaurant_id, slug) DO UPDATE SET
-  name = EXCLUDED.name,
-  whatsapp_phone = EXCLUDED.whatsapp_phone,
-  display_phone = EXCLUDED.display_phone;
+-- V5.7 : non destructif (les réglages faits ensuite dans l'administration sont conservés)
+ON CONFLICT (restaurant_id, slug) DO NOTHING;
 
 -- ==============================================================================
 -- 3. TABLE DES ZONES DE LIVRAISON OFFICIELLES (TARIFS CÔTÉ SERVEUR)
@@ -152,8 +224,14 @@ ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS branch_slug TEXT;
 -- Créneau de livraison gratuite (heures locales de Djibouti, borne de fin exclue). NULL = jamais gratuit.
 ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS free_hour_start INTEGER;
 ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS free_hour_end INTEGER;
+-- V5.7 : description libre affichée dans Paramètres → Livraison
+ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS description TEXT;
 
--- Zones officielles de SHAKPOT (identiques à data/deliveryZones.ts)
+-- Zones initiales de SHAKPOT. V5.7 : insérées UNE SEULE FOIS (si le restaurant n'a encore aucune zone),
+-- pour ne jamais recréer une zone supprimée ni écraser un tarif modifié dans Paramètres → Livraison.
+DO $seed_zones$
+BEGIN
+IF NOT EXISTS (SELECT 1 FROM public.delivery_zones WHERE restaurant_id = '00000000-0000-0000-0000-000000000001') THEN
 INSERT INTO public.delivery_zones (restaurant_id, zone_slug, name, branch_slug, price, estimated_time, free_hour_start, free_hour_end, is_active)
 VALUES
   -- BALBALA 11
@@ -186,21 +264,48 @@ VALUES
   ('00000000-0000-0000-0000-000000000001', 'eng_q7', 'Q7', 'einguella', 200, '15-25 min', 11, 15, true),
   ('00000000-0000-0000-0000-000000000001', 'eng_q7bis', 'Q7 bis', 'einguella', 200, '15-25 min', 11, 15, true),
   ('00000000-0000-0000-0000-000000000001', 'eng_fnp', 'FNP', 'einguella', 200, '20-30 min', 11, 15, true)
-ON CONFLICT (restaurant_id, zone_slug)
-DO UPDATE SET
-  name = EXCLUDED.name,
-  branch_slug = EXCLUDED.branch_slug,
-  price = EXCLUDED.price,
-  estimated_time = EXCLUDED.estimated_time,
-  free_hour_start = EXCLUDED.free_hour_start,
-  free_hour_end = EXCLUDED.free_hour_end,
-  is_active = true;
+ON CONFLICT (restaurant_id, zone_slug) DO NOTHING;
+END IF;
+END $seed_zones$;
 
 -- Désactivation des anciennes zones V5.1 qui ne correspondent plus au site
 UPDATE public.delivery_zones
 SET is_active = false
 WHERE restaurant_id = '00000000-0000-0000-0000-000000000001'
   AND zone_slug IN ('centre_ville', 'heron_marabout', 'haramous', 'gabode', 'boulaos', 'balbala_centre', 'balbala_sud', 'pk12_doraleh');
+
+-- V5.8 : migration UNIQUE de l'ancien créneau gratuit « par zone » (ex. EINGUELLA 11h-15h) vers la
+-- branche. Ne s'applique qu'aux branches jamais configurées (free_delivery_start IS NULL) : une offre
+-- modifiée ou désactivée dans l'administration n'est jamais réactivée en ré-exécutant ce script.
+-- Les colonnes delivery_zones.free_hour_* sont conservées (historique) mais ne sont plus utilisées.
+DO $migrate_free_delivery$
+BEGIN
+  WITH legacy AS (
+    SELECT z.restaurant_id, z.branch_slug,
+           min(z.free_hour_start) AS h_start, max(z.free_hour_end) AS h_end
+    FROM public.delivery_zones z
+    WHERE z.is_active = true
+      AND z.branch_slug IS NOT NULL
+      AND z.free_hour_start BETWEEN 0 AND 23
+      AND z.free_hour_end BETWEEN 1 AND 24
+    GROUP BY z.restaurant_id, z.branch_slug
+  ),
+  migrated AS (
+    UPDATE public.branches b
+    SET free_delivery_enabled = true,
+        free_delivery_start = (l.h_start * 60)::SMALLINT,
+        free_delivery_end = ((l.h_end * 60) % 1440)::SMALLINT
+    FROM legacy l
+    WHERE b.restaurant_id = l.restaurant_id
+      AND b.slug = l.branch_slug
+      AND b.free_delivery_start IS NULL
+      AND b.free_delivery_end IS NULL
+    RETURNING b.restaurant_id
+  )
+  UPDATE public.restaurants r
+  SET free_delivery_enabled = true
+  WHERE r.id IN (SELECT DISTINCT restaurant_id FROM migrated);
+END $migrate_free_delivery$;
 
 -- ==============================================================================
 -- 4. TABLE DES DOMAINES PERSONNALISÉS (SANS AUTO-VALIDATION)
@@ -707,6 +812,176 @@ CREATE TABLE IF NOT EXISTS public.order_items (
 -- 14. RPC ATOMIQUE DE COMMANDE (TARIFS SERVEUR, RECONSTRUCTION & ZERO-TRUST)
 -- ==============================================================================
 -- V5.2 : ajout du paramètre p_branch → suppression de l'ancienne signature pour éviter une surcharge ambiguë
+-- ------------------------------------------------------------------------------
+-- V5.6 : état ouvert / fermé d'un restaurant (Paramètres → Entreprise), dans SON fuseau horaire.
+-- Renvoie NULL si le restaurant est ouvert, 'exceptional' (fermeture exceptionnelle) ou 'hours'
+-- (hors horaires / jour fermé). Même règle que lib/businessHours.ts côté site.
+-- « 00:00 » en fermeture = minuit ; fermeture < ouverture = horaires qui passent minuit ;
+-- ouverture = fermeture = ouvert 24 h/24 ce jour-là.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.hhmm_to_minutes(p_time TEXT)
+RETURNS INTEGER
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT CASE WHEN p_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+    THEN split_part(p_time, ':', 1)::INTEGER * 60 + split_part(p_time, ':', 2)::INTEGER
+    ELSE NULL END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.restaurant_closed_reason(p_restaurant_id UUID, p_at TIMESTAMPTZ DEFAULT now())
+RETURNS TEXT
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_tz TEXT;
+  v_closure_enabled BOOLEAN;
+  v_closure_start DATE;
+  v_closure_end DATE;
+  v_hours_enabled BOOLEAN;
+  v_hours JSONB;
+  v_local TIMESTAMP;
+  v_dow INTEGER;
+  v_min INTEGER;
+  v_day JSONB;
+  v_o INTEGER;
+  v_c INTEGER;
+BEGIN
+  SELECT coalesce(nullif(timezone, ''), 'Africa/Djibouti'), coalesce(closure_enabled, false), closure_start, closure_end,
+         coalesce(opening_hours_enabled, false), opening_hours
+  INTO v_tz, v_closure_enabled, v_closure_start, v_closure_end, v_hours_enabled, v_hours
+  FROM public.restaurants
+  WHERE id = p_restaurant_id;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  v_local := p_at AT TIME ZONE v_tz;
+
+  -- 1. Fermeture exceptionnelle (bornes incluses, dates locales du restaurant)
+  IF v_closure_enabled AND v_closure_start IS NOT NULL AND v_closure_end IS NOT NULL
+     AND v_local::DATE BETWEEN v_closure_start AND v_closure_end THEN
+    RETURN 'exceptional';
+  END IF;
+
+  -- 2. Horaires d'ouverture (désactivés = ouvert à toute heure)
+  IF NOT v_hours_enabled OR jsonb_typeof(v_hours) IS DISTINCT FROM 'array' THEN
+    RETURN NULL;
+  END IF;
+
+  v_dow := EXTRACT(ISODOW FROM v_local)::INTEGER - 1; -- 0 = lundi
+  v_min := EXTRACT(HOUR FROM v_local)::INTEGER * 60 + EXTRACT(MINUTE FROM v_local)::INTEGER;
+
+  -- Horaires du jour
+  v_day := v_hours -> v_dow;
+  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
+    v_o := public.hhmm_to_minutes(v_day ->> 'open');
+    v_c := public.hhmm_to_minutes(v_day ->> 'close');
+    IF v_o IS NOT NULL AND v_c IS NOT NULL THEN
+      IF v_o = v_c THEN
+        RETURN NULL;
+      END IF;
+      IF (v_c > v_o AND v_min >= v_o AND v_min < v_c) OR (v_c <= v_o AND v_min >= v_o) THEN
+        RETURN NULL;
+      END IF;
+    END IF;
+  END IF;
+
+  -- Débordement après minuit des horaires de la veille (ex. 18:00 → 02:00)
+  v_day := v_hours -> ((v_dow + 6) % 7);
+  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
+    v_o := public.hhmm_to_minutes(v_day ->> 'open');
+    v_c := public.hhmm_to_minutes(v_day ->> 'close');
+    IF v_o IS NOT NULL AND v_c IS NOT NULL AND v_c < v_o AND v_c > 0 AND v_min < v_c THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+
+  RETURN 'hours';
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.hhmm_to_minutes(TEXT) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.restaurant_closed_reason(UUID, TIMESTAMPTZ) TO anon, authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.8 : livraison gratuite (Paramètres → Livraison → Livraison gratuite)
+-- ------------------------------------------------------------------------------
+-- La minute p_minute (0-1439) est-elle dans le créneau [p_start, p_end[ ?
+-- p_start < p_end : dans la journée ; p_start > p_end : traverse minuit ; p_start = p_end : toute la journée.
+-- Même règle que isMinuteInWindow (lib/delivery.ts).
+CREATE OR REPLACE FUNCTION public.minute_in_window(p_minute INTEGER, p_start INTEGER, p_end INTEGER)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT CASE
+    WHEN p_minute IS NULL OR p_start IS NULL OR p_end IS NULL THEN false
+    WHEN p_start = p_end THEN true
+    WHEN p_start < p_end THEN p_minute >= p_start AND p_minute < p_end
+    ELSE p_minute >= p_start OR p_minute < p_end
+  END;
+$$;
+
+-- La livraison est-elle gratuite pour cette branche à l'instant p_at (fuseau horaire du restaurant) ?
+CREATE OR REPLACE FUNCTION public.branch_free_delivery_now(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_at TIMESTAMPTZ DEFAULT now()
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_master BOOLEAN;
+  v_tz TEXT;
+  v_enabled BOOLEAN;
+  v_start INTEGER;
+  v_end INTEGER;
+  v_local TIMESTAMP;
+BEGIN
+  SELECT coalesce(free_delivery_enabled, false), coalesce(nullif(timezone, ''), 'Africa/Djibouti')
+  INTO v_master, v_tz
+  FROM public.restaurants
+  WHERE id = p_restaurant_id;
+
+  IF NOT coalesce(v_master, false) THEN
+    RETURN false;
+  END IF;
+
+  SELECT free_delivery_enabled, free_delivery_start, free_delivery_end
+  INTO v_enabled, v_start, v_end
+  FROM public.branches
+  WHERE restaurant_id = p_restaurant_id
+    AND slug = lower(trim(coalesce(p_branch_slug, '')));
+
+  IF NOT coalesce(v_enabled, false) OR v_start IS NULL OR v_end IS NULL THEN
+    RETURN false;
+  END IF;
+
+  BEGIN
+    v_local := p_at AT TIME ZONE v_tz;
+  EXCEPTION WHEN OTHERS THEN
+    v_local := p_at AT TIME ZONE 'Africa/Djibouti';
+  END;
+
+  RETURN public.minute_in_window(
+    (EXTRACT(HOUR FROM v_local)::INTEGER * 60 + EXTRACT(MINUTE FROM v_local)::INTEGER),
+    v_start,
+    v_end
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.minute_in_window(INTEGER, INTEGER, INTEGER) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.branch_free_delivery_now(UUID, TEXT, TIMESTAMPTZ) TO anon, authenticated, service_role;
 DROP FUNCTION IF EXISTS public.create_order_with_items(UUID, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.create_order_with_items(
@@ -763,24 +1038,37 @@ DECLARE
   v_branch_slug TEXT := NULL;
   v_branch_name TEXT := NULL;
   v_zone_branch TEXT;
-  v_free_start INTEGER;
-  v_free_end INTEGER;
-  v_local_hour INTEGER;
   v_is_sauce_group BOOLEAN;
   v_sauce_units INTEGER;
   v_limit_max INTEGER;
   v_limit_hours INTEGER;
   v_recent_orders INTEGER;
   v_phone_key TEXT;
+  v_tz TEXT;
+  v_srv_delivery BOOLEAN;
+  v_srv_dine_in BOOLEAN;
+  v_srv_takeaway BOOLEAN;
+  v_closed_reason TEXT;
+  v_branch_delivery BOOLEAN := false;
 BEGIN
   -- 1. Validation de l'activité du restaurant (+ limites de commande configurées dans l'admin)
-  SELECT is_active, order_limit_max, order_limit_period_hours
-  INTO v_restaurant_active, v_limit_max, v_limit_hours
+  SELECT is_active, order_limit_max, order_limit_period_hours,
+         coalesce(nullif(timezone, ''), 'Africa/Djibouti'),
+         coalesce(service_delivery, true), coalesce(service_dine_in, true), coalesce(service_takeaway, true)
+  INTO v_restaurant_active, v_limit_max, v_limit_hours, v_tz, v_srv_delivery, v_srv_dine_in, v_srv_takeaway
   FROM public.restaurants
   WHERE id = p_restaurant_id;
 
   IF v_restaurant_active IS NULL OR v_restaurant_active = false THEN
     RAISE EXCEPTION 'Restaurant inexistant ou temporairement fermé.';
+  END IF;
+
+  -- 1 bis. V5.6 : horaires d'ouverture et fermeture exceptionnelle (Paramètres → Entreprise)
+  v_closed_reason := public.restaurant_closed_reason(p_restaurant_id);
+  IF v_closed_reason = 'exceptional' THEN
+    RAISE EXCEPTION 'Le restaurant est exceptionnellement fermé : les commandes en ligne sont suspendues jusqu''à la réouverture.';
+  ELSIF v_closed_reason IS NOT NULL THEN
+    RAISE EXCEPTION 'Le restaurant est actuellement fermé : les commandes en ligne reprendront à la réouverture.';
   END IF;
 
   -- 2. Validation stricte des informations client
@@ -824,6 +1112,17 @@ BEGIN
     RAISE EXCEPTION 'Mode de commande non reconnu : %', p_mode;
   END IF;
 
+  -- 3 bis. V5.6 : modes de commande activés (Paramètres → Entreprise → Options de service)
+  IF p_mode = 'livraison' AND NOT v_srv_delivery THEN
+    RAISE EXCEPTION 'Le mode de commande « Livraison » n''est pas disponible actuellement.';
+  END IF;
+  IF p_mode = 'sur_place' AND NOT v_srv_dine_in THEN
+    RAISE EXCEPTION 'Le mode de commande « Sur place » n''est pas disponible actuellement.';
+  END IF;
+  IF p_mode IN ('en_route', 'a_emporter') AND NOT v_srv_takeaway THEN
+    RAISE EXCEPTION 'Le mode de commande « À emporter » n''est pas disponible actuellement.';
+  END IF;
+
   IF p_mode = 'sur_place' AND coalesce(trim(p_table_number), '') = '' THEN
     RAISE EXCEPTION 'Le numéro de table est obligatoire pour les commandes sur place.';
   END IF;
@@ -840,7 +1139,7 @@ BEGIN
 
   -- 4 bis. Validation de la branche (point de vente) qui prépare la commande
   IF coalesce(trim(p_branch), '') <> '' THEN
-    SELECT slug, name INTO v_branch_slug, v_branch_name
+    SELECT slug, name, coalesce(delivery_enabled, true) INTO v_branch_slug, v_branch_name, v_branch_delivery
     FROM public.branches
     WHERE restaurant_id = p_restaurant_id
       AND slug = lower(trim(p_branch))
@@ -861,9 +1160,17 @@ BEGIN
       RAISE EXCEPTION 'La zone de livraison est obligatoire.';
     END IF;
 
+    -- V5.7 : la livraison dépend de la branche (Paramètres → Livraison)
+    IF v_branch_slug IS NULL THEN
+      RAISE EXCEPTION 'La branche est obligatoire pour une commande en livraison.';
+    END IF;
+    IF NOT v_branch_delivery THEN
+      RAISE EXCEPTION 'La livraison n''est pas disponible pour la branche %.', v_branch_name;
+    END IF;
+
     -- Recherche du tarif officiel dans la table delivery_zones
-    SELECT price, name, branch_slug, free_hour_start, free_hour_end
-    INTO v_zone_price, v_zone_name, v_zone_branch, v_free_start, v_free_end
+    SELECT price, name, branch_slug
+    INTO v_zone_price, v_zone_name, v_zone_branch
     FROM public.delivery_zones
     WHERE restaurant_id = p_restaurant_id
       AND (
@@ -877,19 +1184,17 @@ BEGIN
       RAISE EXCEPTION 'La zone de livraison « % » n''est pas desservie par ce restaurant.', p_delivery_zone;
     END IF;
 
-    -- La zone doit être desservie par la branche choisie
-    IF v_branch_slug IS NOT NULL AND v_zone_branch IS NOT NULL AND v_zone_branch <> v_branch_slug THEN
+    -- La zone doit être desservie par la branche choisie (V5.7 : correspondance stricte)
+    IF v_zone_branch IS DISTINCT FROM v_branch_slug THEN
       RAISE EXCEPTION 'La zone « % » n''est pas desservie par la branche %.', v_zone_name, v_branch_name;
     END IF;
 
     v_final_delivery_fee := v_zone_price;
 
-    -- Livraison gratuite sur le créneau horaire de la zone (heure locale de Djibouti)
-    IF v_free_start IS NOT NULL AND v_free_end IS NOT NULL THEN
-      v_local_hour := EXTRACT(HOUR FROM (now() AT TIME ZONE 'Africa/Djibouti'))::INTEGER;
-      IF v_local_hour >= v_free_start AND v_local_hour < v_free_end THEN
-        v_final_delivery_fee := 0;
-      END IF;
+    -- V5.8 : livraison gratuite sur le créneau de la BRANCHE (Paramètres → Livraison → Livraison gratuite),
+    -- heure locale du restaurant. Le tarif de la zone n'est jamais modifié : seuls les frais facturés passent à 0.
+    IF public.branch_free_delivery_now(p_restaurant_id, v_branch_slug) THEN
+      v_final_delivery_fee := 0;
     END IF;
   ELSE
     -- Tout mode autre que livraison a STRICTEMENT 0 FDJ de frais
@@ -2196,6 +2501,491 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_update_restaurant_settings FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_settings TO authenticated, service_role;
 
+-- ------------------------------------------------------------------------------
+-- V5.5 : Paramètres → Apparence (mode d'affichage, en-tête, thème, couleurs)
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_restaurant_appearance(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_mode TEXT;
+  v_header TEXT;
+  v_layout TEXT;
+  v_primary TEXT;
+  v_secondary TEXT;
+  v_row public.restaurants%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  v_mode := lower(trim(coalesce(p_settings ->> 'display_mode', 'light')));
+  IF v_mode NOT IN ('light', 'dark') THEN
+    RAISE EXCEPTION 'Mode d''affichage non pris en charge : %', v_mode;
+  END IF;
+
+  v_header := lower(trim(coalesce(p_settings ->> 'header_style', 'modern')));
+  IF v_header NOT IN ('modern', 'classic') THEN
+    RAISE EXCEPTION 'Style d''en-tête non pris en charge : %', v_header;
+  END IF;
+
+  v_layout := lower(trim(coalesce(p_settings ->> 'layout_theme', 'modern')));
+  IF v_layout NOT IN ('modern', 'minimal', 'grid') THEN
+    RAISE EXCEPTION 'Thème non pris en charge : %', v_layout;
+  END IF;
+
+  v_primary := lower(trim(coalesce(p_settings ->> 'primary_color', '')));
+  v_secondary := lower(trim(coalesce(p_settings ->> 'secondary_color', '')));
+  IF v_primary !~ '^#[0-9a-f]{6}$' THEN
+    RAISE EXCEPTION 'Couleur primaire invalide (format attendu : #RRGGBB).';
+  END IF;
+  IF v_secondary !~ '^#[0-9a-f]{6}$' THEN
+    RAISE EXCEPTION 'Couleur secondaire invalide (format attendu : #RRGGBB).';
+  END IF;
+
+  UPDATE public.restaurants
+  SET display_mode = v_mode,
+      header_style = v_header,
+      layout_theme = v_layout,
+      primary_color = v_primary,
+      secondary_color = v_secondary,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_restaurant_appearance FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_appearance TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.6 : Paramètres → Entreprise (adresses, téléphones, fermeture exceptionnelle, fuseau horaire,
+-- horaires d'ouverture, modes de commande). Réservé aux owners / admins du restaurant concerné.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_restaurant_company(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  -- Fuseaux autorisés : mêmes pays que les indicatifs / devises (à garder aligné avec lib/timezones.ts)
+  v_allowed_tz CONSTANT TEXT[] := ARRAY[
+    'Africa/Djibouti',
+    'America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles',
+    'America/Anchorage', 'Pacific/Honolulu',
+    'America/St_Johns', 'America/Halifax', 'America/Toronto', 'America/Winnipeg', 'America/Regina',
+    'America/Edmonton', 'America/Vancouver',
+    'Europe/London', 'Africa/Addis_Ababa', 'Africa/Mogadishu',
+    'Europe/Berlin', 'Europe/Vienna', 'Europe/Brussels', 'Europe/Sofia', 'Asia/Nicosia', 'Europe/Zagreb',
+    'Europe/Madrid', 'Atlantic/Canary', 'Europe/Tallinn', 'Europe/Helsinki', 'Europe/Paris', 'Europe/Athens',
+    'Europe/Dublin', 'Europe/Rome', 'Europe/Riga', 'Europe/Vilnius', 'Europe/Luxembourg', 'Europe/Malta',
+    'Europe/Amsterdam', 'Europe/Lisbon', 'Atlantic/Madeira', 'Atlantic/Azores', 'Europe/Bratislava', 'Europe/Ljubljana',
+    'Africa/Porto-Novo', 'Africa/Ouagadougou', 'Africa/Abidjan', 'Africa/Bissau', 'Africa/Bamako', 'Africa/Niamey',
+    'Africa/Dakar', 'Africa/Lome',
+    'Africa/Douala', 'Africa/Bangui', 'Africa/Brazzaville', 'Africa/Libreville', 'Africa/Malabo', 'Africa/Ndjamena'
+  ];
+  v_addresses JSONB := '[]'::JSONB;
+  v_phones JSONB := '[]'::JSONB;
+  v_hours JSONB := '[]'::JSONB;
+  v_elem JSONB;
+  v_text TEXT;
+  v_label TEXT;
+  v_closure_enabled BOOLEAN;
+  v_closure_start DATE;
+  v_closure_end DATE;
+  v_reason TEXT;
+  v_tz TEXT;
+  v_hours_enabled BOOLEAN;
+  v_open TEXT;
+  v_close TEXT;
+  v_row public.restaurants%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  -- Adresses (10 maximum, 200 caractères chacune, lignes vides ignorées)
+  IF jsonb_typeof(coalesce(p_settings -> 'addresses', '[]'::JSONB)) <> 'array' THEN
+    RAISE EXCEPTION 'Adresses invalides.';
+  END IF;
+  FOR v_elem IN SELECT * FROM jsonb_array_elements(coalesce(p_settings -> 'addresses', '[]'::JSONB)) LOOP
+    IF jsonb_typeof(v_elem) <> 'string' THEN
+      RAISE EXCEPTION 'Adresses invalides.';
+    END IF;
+    v_text := trim(v_elem #>> '{}');
+    CONTINUE WHEN v_text = '';
+    IF length(v_text) > 200 THEN
+      RAISE EXCEPTION 'Une adresse dépasse 200 caractères.';
+    END IF;
+    v_addresses := v_addresses || to_jsonb(v_text);
+  END LOOP;
+  IF jsonb_array_length(v_addresses) > 10 THEN
+    RAISE EXCEPTION '10 adresses maximum.';
+  END IF;
+
+  -- Téléphones : format international « +XXXXXXXX » (validé par pays côté administration)
+  IF jsonb_typeof(coalesce(p_settings -> 'phones', '[]'::JSONB)) <> 'array' THEN
+    RAISE EXCEPTION 'Téléphones invalides.';
+  END IF;
+  FOR v_elem IN SELECT * FROM jsonb_array_elements(coalesce(p_settings -> 'phones', '[]'::JSONB)) LOOP
+    IF jsonb_typeof(v_elem) <> 'object' THEN
+      RAISE EXCEPTION 'Téléphones invalides.';
+    END IF;
+    v_text := trim(coalesce(v_elem ->> 'number', ''));
+    v_label := trim(coalesce(v_elem ->> 'label', ''));
+    IF v_text !~ '^\+[1-9][0-9]{6,14}$' THEN
+      RAISE EXCEPTION 'Numéro de téléphone invalide : %', v_text;
+    END IF;
+    IF length(v_label) > 40 THEN
+      RAISE EXCEPTION 'Libellé de téléphone trop long (40 caractères maximum).';
+    END IF;
+    v_phones := v_phones || jsonb_build_array(jsonb_build_object('label', v_label, 'number', v_text));
+  END LOOP;
+  IF jsonb_array_length(v_phones) > 10 THEN
+    RAISE EXCEPTION '10 numéros maximum.';
+  END IF;
+
+  -- Fermeture exceptionnelle
+  v_closure_enabled := coalesce((p_settings ->> 'closure_enabled')::BOOLEAN, false);
+  BEGIN
+    v_closure_start := nullif(p_settings ->> 'closure_start', '')::DATE;
+    v_closure_end := nullif(p_settings ->> 'closure_end', '')::DATE;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'Dates de fermeture exceptionnelle invalides.';
+  END;
+  IF v_closure_enabled THEN
+    IF v_closure_start IS NULL OR v_closure_end IS NULL THEN
+      RAISE EXCEPTION 'Renseignez la date de début et la date de fin de la fermeture exceptionnelle.';
+    END IF;
+    IF v_closure_end < v_closure_start THEN
+      RAISE EXCEPTION 'La date de fin doit être identique ou postérieure à la date de début.';
+    END IF;
+  END IF;
+  v_reason := trim(coalesce(p_settings ->> 'closure_reason', ''));
+  IF length(v_reason) > 150 THEN
+    RAISE EXCEPTION 'La raison de la fermeture ne doit pas dépasser 150 caractères.';
+  END IF;
+
+  -- Fuseau horaire
+  v_tz := trim(coalesce(p_settings ->> 'timezone', ''));
+  IF NOT (v_tz = ANY (v_allowed_tz)) THEN
+    RAISE EXCEPTION 'Fuseau horaire non pris en charge : %', v_tz;
+  END IF;
+
+  -- Horaires d'ouverture : exactement 7 jours (lundi → dimanche)
+  v_hours_enabled := coalesce((p_settings ->> 'opening_hours_enabled')::BOOLEAN, false);
+  IF jsonb_typeof(p_settings -> 'opening_hours') IS DISTINCT FROM 'array'
+     OR jsonb_array_length(p_settings -> 'opening_hours') <> 7 THEN
+    RAISE EXCEPTION 'Horaires d''ouverture invalides (7 jours attendus).';
+  END IF;
+  FOR v_elem IN SELECT * FROM jsonb_array_elements(p_settings -> 'opening_hours') LOOP
+    v_open := coalesce(v_elem ->> 'open', '');
+    v_close := coalesce(v_elem ->> 'close', '');
+    IF public.hhmm_to_minutes(v_open) IS NULL OR public.hhmm_to_minutes(v_close) IS NULL THEN
+      RAISE EXCEPTION 'Horaire invalide (format attendu : HH:MM).';
+    END IF;
+    v_hours := v_hours || jsonb_build_array(jsonb_build_object(
+      'closed', coalesce((v_elem ->> 'closed')::BOOLEAN, false),
+      'open', v_open,
+      'close', v_close
+    ));
+  END LOOP;
+
+  UPDATE public.restaurants
+  SET company_addresses = v_addresses,
+      company_phones = v_phones,
+      closure_enabled = v_closure_enabled,
+      closure_start = v_closure_start,
+      closure_end = v_closure_end,
+      closure_reason = v_reason,
+      timezone = v_tz,
+      opening_hours_enabled = v_hours_enabled,
+      opening_hours = v_hours,
+      service_delivery = coalesce((p_settings ->> 'service_delivery')::BOOLEAN, true),
+      service_dine_in = coalesce((p_settings ->> 'service_dine_in')::BOOLEAN, true),
+      service_takeaway = coalesce((p_settings ->> 'service_takeaway')::BOOLEAN, true),
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_restaurant_company FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_company TO authenticated, service_role;
+-- ------------------------------------------------------------------------------
+-- V5.7 : Paramètres → Livraison (par branche). Réservé aux owners / admins du restaurant concerné.
+-- Les zones et l'activation sont toujours rattachées à UN restaurant et à UNE de ses branches.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_set_branch_delivery(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_enabled BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row public.branches%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier la livraison.';
+  END IF;
+  IF p_enabled IS NULL THEN
+    RAISE EXCEPTION 'Valeur d''activation invalide.';
+  END IF;
+
+  UPDATE public.branches
+  SET delivery_enabled = p_enabled
+  WHERE restaurant_id = p_restaurant_id AND slug = lower(trim(coalesce(p_branch_slug, '')))
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_save_delivery_zone(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_zone_id UUID,
+  p_name TEXT,
+  p_description TEXT,
+  p_price INTEGER
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_branch TEXT := lower(trim(coalesce(p_branch_slug, '')));
+  v_name TEXT := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_desc TEXT := nullif(trim(coalesce(p_description, '')), '');
+  v_row public.delivery_zones%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier la livraison.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_branch) THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+  IF v_name = '' THEN
+    RAISE EXCEPTION 'Le nom de la zone est obligatoire.';
+  END IF;
+  IF length(v_name) > 60 THEN
+    RAISE EXCEPTION 'Le nom de la zone ne doit pas dépasser 60 caractères.';
+  END IF;
+  IF v_desc IS NOT NULL AND length(v_desc) > 200 THEN
+    RAISE EXCEPTION 'La description ne doit pas dépasser 200 caractères.';
+  END IF;
+  IF p_price IS NULL OR p_price < 0 OR p_price > 1000000 THEN
+    RAISE EXCEPTION 'Frais de livraison invalides (nombre entier entre 0 et 1 000 000).';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.delivery_zones
+    WHERE restaurant_id = p_restaurant_id AND branch_slug = v_branch AND is_active = true
+      AND lower(name) = lower(v_name) AND (p_zone_id IS NULL OR id <> p_zone_id)
+  ) THEN
+    RAISE EXCEPTION 'Une zone « % » existe déjà pour cette branche.', v_name;
+  END IF;
+
+  IF p_zone_id IS NULL THEN
+    INSERT INTO public.delivery_zones (restaurant_id, zone_slug, name, description, branch_slug, price, is_active)
+    VALUES (
+      p_restaurant_id,
+      'z_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
+      v_name, v_desc, v_branch, p_price, true
+    )
+    RETURNING * INTO v_row;
+  ELSE
+    -- La zone doit appartenir au restaurant ET à la branche indiqués (aucune modification croisée)
+    UPDATE public.delivery_zones
+    SET name = v_name, description = v_desc, price = p_price
+    WHERE id = p_zone_id AND restaurant_id = p_restaurant_id AND branch_slug = v_branch AND is_active = true
+    RETURNING * INTO v_row;
+    IF v_row.id IS NULL THEN
+      RAISE EXCEPTION 'Zone introuvable pour cette branche.';
+    END IF;
+  END IF;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_delivery_zone(
+  p_restaurant_id UUID,
+  p_zone_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier la livraison.';
+  END IF;
+  -- Les commandes passées conservent le nom de la zone (colonne texte) : rien n'est perdu.
+  DELETE FROM public.delivery_zones WHERE id = p_zone_id AND restaurant_id = p_restaurant_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Zone introuvable pour ce restaurant.';
+  END IF;
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_set_branch_delivery(UUID, TEXT, BOOLEAN) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_save_delivery_zone(UUID, TEXT, UUID, TEXT, TEXT, INTEGER) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_delete_delivery_zone(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_set_branch_delivery(UUID, TEXT, BOOLEAN) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_save_delivery_zone(UUID, TEXT, UUID, TEXT, TEXT, INTEGER) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_delete_delivery_zone(UUID, UUID) TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.8 : Paramètres → Livraison → Livraison gratuite. Enregistre en une seule transaction
+-- l'interrupteur général du restaurant et le créneau de chacune de SES branches.
+-- p_branches : [{ "slug": "einguella", "enabled": true, "start": 660, "end": 900 }, ...]
+-- (minutes depuis minuit ; start > end = créneau qui traverse minuit ; start = end = toute la journée)
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_save_free_delivery(
+  p_restaurant_id UUID,
+  p_enabled BOOLEAN,
+  p_branches JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_item JSONB;
+  v_slug TEXT;
+  v_enabled BOOLEAN;
+  v_start INTEGER;
+  v_end INTEGER;
+  v_branch public.branches%ROWTYPE;
+  v_seen TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier la livraison gratuite.';
+  END IF;
+  IF p_enabled IS NULL THEN
+    RAISE EXCEPTION 'Valeur d''activation invalide.';
+  END IF;
+  IF p_branches IS NULL OR jsonb_typeof(p_branches) <> 'array' THEN
+    RAISE EXCEPTION 'Liste des branches invalide.';
+  END IF;
+  IF jsonb_array_length(p_branches) > 100 THEN
+    RAISE EXCEPTION 'Trop de branches.';
+  END IF;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_branches) LOOP
+    IF jsonb_typeof(v_item) <> 'object' THEN
+      RAISE EXCEPTION 'Réglage de branche invalide.';
+    END IF;
+    v_slug := lower(trim(coalesce(v_item ->> 'slug', '')));
+    IF v_slug = ANY (v_seen) THEN
+      RAISE EXCEPTION 'Branche en double : %', v_slug;
+    END IF;
+    v_seen := v_seen || v_slug;
+
+    SELECT * INTO v_branch FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug;
+    IF v_branch.id IS NULL THEN
+      RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+    END IF;
+
+    IF jsonb_typeof(v_item -> 'enabled') <> 'boolean' THEN
+      RAISE EXCEPTION 'Valeur d''activation invalide pour la branche %.', v_branch.name;
+    END IF;
+    v_enabled := (v_item ->> 'enabled')::BOOLEAN;
+
+    v_start := NULL;
+    v_end := NULL;
+    IF jsonb_typeof(v_item -> 'start') = 'number' THEN
+      IF (v_item ->> 'start') !~ '^\d+$' THEN
+        RAISE EXCEPTION 'Heure de début invalide pour la branche %.', v_branch.name;
+      END IF;
+      v_start := (v_item ->> 'start')::INTEGER;
+    ELSIF coalesce(jsonb_typeof(v_item -> 'start'), 'null') <> 'null' THEN
+      RAISE EXCEPTION 'Heure de début invalide pour la branche %.', v_branch.name;
+    END IF;
+    IF jsonb_typeof(v_item -> 'end') = 'number' THEN
+      IF (v_item ->> 'end') !~ '^\d+$' THEN
+        RAISE EXCEPTION 'Heure de fin invalide pour la branche %.', v_branch.name;
+      END IF;
+      v_end := (v_item ->> 'end')::INTEGER;
+    ELSIF coalesce(jsonb_typeof(v_item -> 'end'), 'null') <> 'null' THEN
+      RAISE EXCEPTION 'Heure de fin invalide pour la branche %.', v_branch.name;
+    END IF;
+
+    IF v_start IS NOT NULL AND (v_start < 0 OR v_start > 1439) THEN
+      RAISE EXCEPTION 'Heure de début invalide pour la branche %.', v_branch.name;
+    END IF;
+    IF v_end IS NOT NULL AND (v_end < 0 OR v_end > 1439) THEN
+      RAISE EXCEPTION 'Heure de fin invalide pour la branche %.', v_branch.name;
+    END IF;
+    IF v_enabled AND (v_start IS NULL OR v_end IS NULL) THEN
+      RAISE EXCEPTION 'Indiquez l''heure de début et l''heure de fin de la gratuité pour la branche %.', v_branch.name;
+    END IF;
+
+    -- Une offre désactivée garde son dernier créneau (pratique pour la réactiver plus tard)
+    UPDATE public.branches
+    SET free_delivery_enabled = v_enabled,
+        free_delivery_start = coalesce(v_start, free_delivery_start)::SMALLINT,
+        free_delivery_end = coalesce(v_end, free_delivery_end)::SMALLINT
+    WHERE id = v_branch.id;
+  END LOOP;
+
+  UPDATE public.restaurants SET free_delivery_enabled = p_enabled WHERE id = p_restaurant_id;
+
+  RETURN jsonb_build_object(
+    'enabled', p_enabled,
+    'branches', (
+      SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'slug', slug, 'enabled', free_delivery_enabled, 'start', free_delivery_start, 'end', free_delivery_end
+      ) ORDER BY created_at, name), '[]'::JSONB)
+      FROM public.branches WHERE restaurant_id = p_restaurant_id
+    )
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_save_free_delivery(UUID, BOOLEAN, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_save_free_delivery(UUID, BOOLEAN, JSONB) TO authenticated, service_role;
+
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)
 -- ==============================================================================
@@ -2204,7 +2994,7 @@ DECLARE
   t TEXT;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders'] LOOP
+    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders', 'branches', 'delivery_zones'] LOOP
       IF NOT EXISTS (
         SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t

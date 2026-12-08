@@ -7,10 +7,20 @@ import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { ProductCard } from "./ProductCard";
 import { ProductModal } from "./ProductModal";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+
+// Disposition de la liste des plats selon le thème (Paramètres → Apparence)
+const LAYOUT_GRID_CLASSES = {
+  modern: "grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4",
+  minimal: "grid grid-cols-1 lg:grid-cols-2 gap-x-10 max-w-5xl mx-auto",
+  grid: "grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-4",
+} as const;
 
 export function MenuSection() {
   const { categories, products, isHydrated, dataSource } = useRestaurantData();
   const { t } = useI18n();
+  const { settings } = useSiteSettings();
+  const layout = settings.layoutTheme;
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -41,7 +51,7 @@ export function MenuSection() {
   }, [products, activeCategory, searchQuery]);
 
   return (
-    <section id="menu" className="scroll-mt-16 py-16 md:py-24 bg-surface-hover">
+    <section id="menu" data-layout-theme={layout} className={`scroll-mt-16 py-16 md:py-24 ${layout === "minimal" ? "bg-background" : "bg-surface-hover"}`}>
       <div className="container mx-auto px-4">
 
         {/* En-tête de section */}
@@ -79,7 +89,7 @@ export function MenuSection() {
               onClick={() => setActiveCategory("all")}
               className={`whitespace-nowrap shrink-0 px-6 py-2.5 rounded-full font-medium transition-colors border touch-manipulation select-none cursor-pointer ${
                 activeCategory === "all"
-                  ? "bg-primary-600 text-white border-primary-600 shadow-md"
+                  ? "bg-primary-600 text-on-primary border-primary-600 shadow-md"
                   : "bg-surface text-muted border-border hover:bg-border/50"
               }`}
             >
@@ -94,7 +104,7 @@ export function MenuSection() {
                 onClick={() => setActiveCategory(category.id)}
                 className={`whitespace-nowrap shrink-0 px-6 py-2.5 rounded-full font-medium transition-colors border touch-manipulation select-none cursor-pointer ${
                   activeCategory === category.id
-                    ? "bg-primary-600 text-white border-primary-600 shadow-md"
+                    ? "bg-primary-600 text-on-primary border-primary-600 shadow-md"
                     : "bg-surface text-muted border-border hover:bg-border/50"
                 }`}
               >
@@ -126,10 +136,11 @@ export function MenuSection() {
             ))}
           </div>
         ) : filteredProducts.length > 0 ? (
-          <div className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 lg:grid-cols-4">
+          <div className={LAYOUT_GRID_CLASSES[layout]}>
             {filteredProducts.map((product) => (
               <ProductCard
                 key={product.id}
+                variant={layout}
                 product={product}
                 onSelect={(p) => setSelectedProduct(p)}
               />

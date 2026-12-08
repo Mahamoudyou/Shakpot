@@ -112,9 +112,11 @@ export const en: Dictionary = {
 
   footer: {
     tagline: "Fast Food & Grill • Djibouti",
-    address: "Djibouti City: City Centre, EINGUELLA and Balbala",
     openingHours: "Opening hours",
     openNow: "Open now",
+    closedNow: "Closed now",
+    dayClosed: "Closed",
+    open24: "Open 24 hours",
     days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     yourCart: "Your Cart",
     cartReady: "Your selected dishes are ready to order",
@@ -125,6 +127,23 @@ export const en: Dictionary = {
     discover: "Discover our dishes →",
     terms: "Terms of use",
     rights: "All Rights Reserved",
+  },
+
+  closed: {
+    title: "We are closed",
+    exceptionalTitle: "Exceptional closure",
+    currentlyClosed: "We are currently closed. Online ordering will resume when we reopen.",
+    closedToday: "We are closed today. Online ordering will resume when we reopen.",
+    exceptional: (start: string, end: string, reason: string) =>
+      `We're sorry! Our restaurant is exceptionally closed ${
+        start === end ? `on ${start}` : `from ${start} to ${end}`
+      }${reason ? ` for ${reason}` : ""}. We apologize for the inconvenience and look forward to welcoming you back as soon as we reopen.`,
+    reopening: "Reopening",
+    nextOpening: (day: string, time: string) => `${day} at ${time}`,
+    today: "today",
+    tomorrow: "tomorrow",
+    hoursTitle: "Opening hours:",
+    admin: "Administration",
   },
 
   cartBar: {
@@ -158,18 +177,22 @@ export const en: Dictionary = {
     delivery: "Delivery",
     takeaway: "Takeaway",
     selectModeTitle: "Choose how to receive your food",
-    selectModeText: (a: string, b: string, c: string) =>
-      `Click ${a}, ${b} or ${c} above to show the matching form.`,
+    selectModeText: (modes: string[]) =>
+      `Click ${modes.length > 1 ? `${modes.slice(0, -1).join(", ")} or ${modes[modes.length - 1]}` : modes[0] ?? ""} above to show the matching form.`,
     dineInHeader: (branch: string) => `Table order — ${branch} restaurant`,
     deliveryHeader: (branch: string) => `Home delivery — ${branch} branch`,
     takeawayHeader: (branch: string) => `Takeaway order — ${branch} counter`,
-    freeLunchOffer: "LUNCH OFFER: FREE DELIVERY!",
+    freeDeliveryNow: "FREE DELIVERY RIGHT NOW!",
     yourName: "Your name (optional)",
     phone: "Phone number",
     tableNumber: "Table number",
     digits: "(digits)",
     deliveryZone: "Delivery area",
-    freeHours: "FREE (11am-3pm)",
+    freeHours: (start: string, end: string) => `FREE (${start}-${end})`,
+    deliveryUnavailable: (branch: string) =>
+      `Delivery is not available for the ${branch} branch. Please choose another order type.`,
+    branchUnavailable: (branch: string) =>
+      `The ${branch} branch is no longer available. Please empty your cart and choose another branch.`,
     selectZone: "-- Select your delivery area --",
     zonesServedBy: "Areas served by the branch",
     address: "Exact address or landmark",
@@ -188,6 +211,7 @@ export const en: Dictionary = {
     instructionsPlaceholder: "Dietary preferences, no chili, allergies, sauces on the side...",
 
     errorMode: "Please choose an order type above",
+    noModes: "Online ordering is not available at the moment. Please contact the restaurant directly.",
     errorPhoneEmpty: "Please enter your phone number",
     errorPhoneFormat: "The number must have exactly 8 digits and start with 77 (e.g. 77123456)",
     errorTableEmpty: "Please enter your table number",
@@ -264,7 +288,8 @@ export const en: Dictionary = {
     deliveryZone: "Delivery area",
     exactAddress: "Exact address",
     deliveryFee: "Delivery fee",
-    freeEinguella: "FREE (EINGUELLA special offer 11am-3pm) 🎉",
+    freeOffer: (branch: string, start: string, end: string) =>
+      `FREE (${branch} special offer ${start}-${end}) 🎉`,
     pickupTime: "Preferred pickup time",
     itemsDetail: "ORDERED ITEMS",
     quantity: "Quantity",

@@ -23,7 +23,7 @@ export function BottomCartBar() {
           onClick={() => setIsCartOpen(true)}
           className="flex items-center gap-3 cursor-pointer touch-manipulation select-none text-left group flex-1 min-w-0"
         >
-          <div className="relative w-11 h-11 rounded-xl bg-primary-600 text-white flex items-center justify-center font-bold shadow-md shadow-primary-600/30 group-hover:scale-105 transition-transform shrink-0">
+          <div className="relative w-11 h-11 rounded-xl bg-primary-600 text-on-primary flex items-center justify-center font-bold shadow-md shadow-primary-600/30 group-hover:scale-105 transition-transform shrink-0">
             <ShoppingBag className="w-5 h-5" />
             <span className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-foreground text-background text-[11px] font-black rounded-full flex items-center justify-center shadow-md">
               {totalItemsCount}
@@ -50,7 +50,7 @@ export function BottomCartBar() {
           <button
             type="button"
             onClick={() => setIsCartOpen(true)}
-            className="py-2.5 px-4 sm:px-5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-primary-600/25 transition-all transform active:scale-95 md:hover:-translate-y-0.5 cursor-pointer touch-manipulation select-none"
+            className="py-2.5 px-4 sm:px-5 rounded-xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-primary-600/25 transition-all transform active:scale-95 md:hover:-translate-y-0.5 cursor-pointer touch-manipulation select-none"
           >
             <span>{t.cartBar.viewCart}</span>
             <ChevronUp className="w-4 h-4" />

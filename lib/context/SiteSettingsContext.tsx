@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useTheme } from "next-themes";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import {
@@ -10,7 +12,16 @@ import {
   RestaurantRow,
   settingsFromRow,
   settingsToPayload,
+  appearanceToPayload,
+  companyToPayload,
+  normalizeHexColor,
+  readableTextColor,
+  DEFAULT_PRIMARY_COLOR,
+  DEFAULT_SECONDARY_COLOR,
 } from "@/lib/siteSettings";
+
+/** Dernier mode d'affichage imposé par le restaurant (le visiteur peut ensuite basculer lui-même). */
+const DISPLAY_MODE_KEY = "shakpot_display_mode";
 
 export interface SaveResult {
   ok: boolean;
@@ -26,6 +37,10 @@ interface SiteSettingsContextType {
   reload: () => Promise<void>;
   /** Enregistre les paramètres dans Supabase (réservé aux administrateurs, vérifié côté serveur). */
   saveSettings: (next: SiteSettings) => Promise<SaveResult>;
+  /** Enregistre l'apparence (mode, en-tête, thème, couleurs) dans Supabase. */
+  saveAppearance: (next: SiteSettings) => Promise<SaveResult>;
+  /** Enregistre l'onglet Entreprise (adresses, horaires, fermeture, fuseau, modes de commande). */
+  saveCompany: (next: SiteSettings) => Promise<SaveResult>;
 }
 
 const SiteSettingsContext = createContext<SiteSettingsContextType | undefined>(undefined);
@@ -91,20 +106,31 @@ export function SiteSettingsProvider({
     };
   }, [reload, useSupabase]);
 
-  // Langue de la page (lecteurs d'écran, correcteur) mise à jour sans rechargement
+  // Langue de la page (lecteurs d'écran, correcteur) mise à jour sans rechargement.
+  // L'administration est toujours en français (évite la traduction automatique du navigateur).
+  const pathname = usePathname();
+  const isAdminPage = pathname?.startsWith("/admin") ?? false;
   useEffect(() => {
-    document.documentElement.lang = settings.language;
-  }, [settings.language]);
+    document.documentElement.lang = isAdminPage ? "fr" : settings.language;
+  }, [settings.language, isAdminPage]);
 
-  const saveSettings = useCallback(
-    async (next: SiteSettings): Promise<SaveResult> => {
+  const callSaveRpc = useCallback(
+    async (
+      rpc: "admin_update_restaurant_settings" | "admin_update_restaurant_appearance" | "admin_update_restaurant_company",
+      next: SiteSettings
+    ): Promise<SaveResult> => {
       if (!useSupabase) {
         return { ok: false, error: "Supabase n'est pas configuré : enregistrement impossible." };
       }
       try {
-        const { data, error } = await createClient().rpc("admin_update_restaurant_settings", {
+        const { data, error } = await createClient().rpc(rpc, {
           p_restaurant_id: RESTAURANT_ID,
-          p_settings: settingsToPayload(next),
+          p_settings:
+            rpc === "admin_update_restaurant_settings"
+              ? settingsToPayload(next)
+              : rpc === "admin_update_restaurant_company"
+                ? companyToPayload(next)
+                : appearanceToPayload(next),
         });
         if (error) return { ok: false, error: error.message };
         // Valeurs réellement enregistrées (nettoyées et validées par le serveur)
@@ -121,11 +147,87 @@ export function SiteSettingsProvider({
     [useSupabase]
   );
 
+  const saveSettings = useCallback(
+    (next: SiteSettings) => callSaveRpc("admin_update_restaurant_settings", next),
+    [callSaveRpc]
+  );
+  const saveAppearance = useCallback(
+    (next: SiteSettings) => callSaveRpc("admin_update_restaurant_appearance", next),
+    [callSaveRpc]
+  );
+  const saveCompany = useCallback(
+    (next: SiteSettings) => callSaveRpc("admin_update_restaurant_company", next),
+    [callSaveRpc]
+  );
+
   return (
-    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings }}>
+    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings, saveAppearance, saveCompany }}>
+      <BrandColors primary={settings.primaryColor} secondary={settings.secondaryColor} />
+      <DisplayModeSync mode={settings.displayMode} />
       {children}
     </SiteSettingsContext.Provider>
   );
+}
+
+/**
+ * Nuances exactes de la palette d'origine du site (avant V5.5) : rose (primaire #e11d48),
+ * jaune (secondaire #eab308) et ambre (accents des dégradés). Appliquées uniquement quand le
+ * restaurant utilise ces deux couleurs, pour retrouver exactement l'apparence d'origine.
+ */
+const ORIGINAL_PALETTE_VARS = [
+  "--brand-primary-50:#fff1f2",
+  "--brand-primary-100:#ffe4e6",
+  "--brand-primary-200:oklch(89.2% 0.058 10.001)",
+  "--brand-primary-300:oklch(81% 0.117 11.638)",
+  "--brand-primary-400:oklch(71.2% 0.194 13.428)",
+  "--brand-primary-500:#f43f5e",
+  "--brand-primary-600:#e11d48",
+  "--brand-primary-700:#be123c",
+  "--brand-primary-800:oklch(45.5% 0.188 13.697)",
+  "--brand-primary-900:oklch(41% 0.159 10.272)",
+  "--brand-primary-950:oklch(27.1% 0.105 12.094)",
+  "--brand-secondary-50:#fefce8",
+  "--brand-secondary-100:oklch(97.3% 0.071 103.193)",
+  "--brand-secondary-200:oklch(94.5% 0.129 101.54)",
+  "--brand-secondary-300:oklch(90.5% 0.182 98.111)",
+  "--brand-secondary-400:#facc15",
+  "--brand-secondary-500:#eab308",
+  "--brand-secondary-600:#ca8a04",
+  "--brand-secondary-700:oklch(55.4% 0.135 66.442)",
+  "--brand-secondary-800:oklch(47.6% 0.114 61.907)",
+  "--brand-secondary-900:oklch(42.1% 0.095 57.708)",
+  "--brand-secondary-950:oklch(28.6% 0.066 53.813)",
+  "--brand-accent-300:oklch(87.9% 0.169 91.605)",
+  "--brand-accent-400:oklch(82.8% 0.189 84.429)",
+  "--brand-accent-500:oklch(76.9% 0.188 70.08)",
+  "--brand-accent-600:oklch(66.6% 0.179 58.318)",
+].join(";");
+
+/** Applique la palette du restaurant à tout le site (toutes les nuances en découlent, voir globals.css). */
+function BrandColors({ primary, secondary }: { primary: string; secondary: string }) {
+  // Valeurs revalidées : seules des couleurs « #rrggbb » peuvent être injectées dans la feuille de style
+  const p = normalizeHexColor(primary) ?? DEFAULT_PRIMARY_COLOR;
+  const s = normalizeHexColor(secondary) ?? DEFAULT_SECONDARY_COLOR;
+  const original = p === DEFAULT_PRIMARY_COLOR && s === DEFAULT_SECONDARY_COLOR ? `;${ORIGINAL_PALETTE_VARS}` : "";
+  return <style dangerouslySetInnerHTML={{ __html: `:root{--brand-primary:${p};--brand-secondary:${s};--brand-on-primary:${readableTextColor(p)};--brand-on-secondary:${readableTextColor(s)}${original}}` }} />;
+}
+
+/**
+ * Quand le restaurant change de mode d'affichage, on l'applique à chaque visiteur
+ * (une seule fois : il garde ensuite la possibilité de basculer avec le bouton soleil / lune).
+ */
+function DisplayModeSync({ mode }: { mode: SiteSettings["displayMode"] }) {
+  const { setTheme } = useTheme();
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(DISPLAY_MODE_KEY) === mode) return;
+      localStorage.setItem(DISPLAY_MODE_KEY, mode);
+    } catch {
+      // Stockage indisponible (navigation privée stricte) : on applique quand même
+    }
+    setTheme(mode);
+  }, [mode, setTheme]);
+  return null;
 }
 
 export function useSiteSettings() {

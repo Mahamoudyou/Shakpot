@@ -16,8 +16,9 @@ import {
   Store,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { RESTAURANT_ID, RESTAURANT_TIMEZONE } from "@/lib/config";
-import { BRANCHES } from "@/data/deliveryZones";
+import { RESTAURANT_ID } from "@/lib/config";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { useDelivery } from "@/lib/context/DeliveryContext";
 import type { Database, Json, OrderStatus } from "@/types/database.types";
 
 type OrderRow = Database["public"]["Tables"]["orders"]["Row"];
@@ -65,9 +66,10 @@ function parseOptions(value: Json): OptionView[] {
   });
 }
 
-function formatDate(iso: string): string {
+/** Date d'une commande, affichée dans le fuseau horaire du restaurant (Paramètres → Entreprise). */
+function formatDate(iso: string, timeZone: string): string {
   return new Date(iso).toLocaleString("fr-FR", {
-    timeZone: RESTAURANT_TIMEZONE,
+    timeZone,
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -85,6 +87,8 @@ interface OrdersTabProps {
 
 export function OrdersTab({ onNotify }: OrdersTabProps) {
   const { price } = useAdminCurrency();
+  const { settings } = useSiteSettings();
+  const { branches } = useDelivery();
   const [orders, setOrders] = useState<OrderWithItems[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -209,7 +213,7 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
             aria-label="Filtrer par branche"
           >
             <option value="all">Toutes les branches</option>
-            {BRANCHES.map((b) => (
+            {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
               </option>
@@ -260,7 +264,7 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                   <div className="min-w-0">
                     <p className="text-sm font-black text-foreground">
                       #{orderReference(order.id)}
-                      <span className="ml-2 text-xs font-semibold text-muted">{formatDate(order.created_at)}</span>
+                      <span className="ml-2 text-xs font-semibold text-muted">{formatDate(order.created_at, settings.timezone)}</span>
                     </p>
                     <p className="text-xs text-muted mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="inline-flex items-center gap-1">

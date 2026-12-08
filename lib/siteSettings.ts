@@ -9,6 +9,8 @@ import { RESTAURANT_INFO } from "@/lib/config";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { getCurrency } from "@/lib/currency";
 import { DEFAULT_PHONE_COUNTRY, getPhoneCountry, guessCountryFromPhone } from "@/lib/phoneCountries";
+import { DEFAULT_OPENING_HOURS, WeeklySchedule, isValidDate, parseOpeningHours } from "@/lib/businessHours";
+import { DEFAULT_TIMEZONE, isAllowedTimezone } from "@/lib/timezones";
 
 export type RestaurantRow = Database["public"]["Tables"]["restaurants"]["Row"];
 
@@ -43,6 +45,76 @@ export interface SiteSettings {
   orderLimitMax: number | null;
   orderLimitPeriodHours: number | null;
   socialLinks: SocialLink[];
+  // --- Apparence (Paramètres → Apparence) ---
+  displayMode: DisplayMode;
+  headerStyle: HeaderStyle;
+  layoutTheme: LayoutTheme;
+  /** Couleur primaire « #rrggbb » : boutons, liens, accents. */
+  primaryColor: string;
+  /** Couleur secondaire « #rrggbb » : arrière-plans, bordures, badges. */
+  secondaryColor: string;
+  // --- Entreprise (Paramètres → Entreprise) ---
+  /** Adresses affichées dans le pied de page. */
+  addresses: string[];
+  /** Numéros affichés dans le pied de page (format international « +253… »). */
+  phones: CompanyPhone[];
+  closureEnabled: boolean;
+  /** « AAAA-MM-JJ » (date locale du restaurant) ; vide si non renseignée. */
+  closureStart: string;
+  closureEnd: string;
+  closureReason: string;
+  /** Fuseau horaire IANA (ex. « Africa/Djibouti ») utilisé pour tous les horaires. */
+  timezone: string;
+  /** Horaires appliqués au site (écran « fermé » + commandes bloquées hors horaires). */
+  hoursEnabled: boolean;
+  openingHours: WeeklySchedule;
+  serviceDelivery: boolean;
+  serviceDineIn: boolean;
+  serviceTakeaway: boolean;
+}
+
+export interface CompanyPhone {
+  id: string;
+  /** Libellé facultatif (ex. « EINGUELLA »). */
+  label: string;
+  number: string;
+}
+
+export const DISPLAY_MODES = ["light", "dark"] as const;
+export type DisplayMode = (typeof DISPLAY_MODES)[number];
+export const HEADER_STYLES = ["modern", "classic"] as const;
+export type HeaderStyle = (typeof HEADER_STYLES)[number];
+export const LAYOUT_THEMES = ["modern", "minimal", "grid"] as const;
+export type LayoutTheme = (typeof LAYOUT_THEMES)[number];
+
+export const DEFAULT_PRIMARY_COLOR = "#e11d48";
+export const DEFAULT_SECONDARY_COLOR = "#eab308";
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/;
+
+/** « #ABC », « abcdef », « #AbCdEf » → « #abcdef » ; null si la valeur n'est pas une couleur valide. */
+export function normalizeHexColor(value: string | null | undefined): string | null {
+  if (!value) return null;
+  let v = value.trim().toLowerCase();
+  if (!v.startsWith("#")) v = `#${v}`;
+  if (/^#[0-9a-f]{3}$/.test(v)) v = `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+  return HEX_COLOR.test(v) ? v : null;
+}
+
+/** Couleur du texte lisible sur un fond donné (noir ou blanc selon la luminance). */
+export function readableTextColor(hex: string): "#ffffff" | "#111827" {
+  const v = normalizeHexColor(hex) ?? DEFAULT_PRIMARY_COLOR;
+  const channel = (i: number) => {
+    const c = parseInt(v.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  // Contraste avec le blanc vs avec un gris très foncé : on garde le meilleur.
+  return (1.05 / (lum + 0.05)) >= ((lum + 0.05) / 0.06) ? "#ffffff" : "#111827";
+}
+
+function pick<T extends string>(list: readonly T[], value: string | null | undefined, fallback: T): T {
+  return list.includes(value as T) ? (value as T) : fallback;
 }
 
 /** Langues prises en charge par le site (interface client traduite : voir lib/i18n). */
@@ -78,11 +150,28 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     { id: "seed-instagram", platform: "instagram", value: RESTAURANT_INFO.socials.instagram, isActive: true },
     { id: "seed-facebook", platform: "facebook", value: RESTAURANT_INFO.socials.facebook, isActive: true },
   ],
+  displayMode: "light",
+  headerStyle: "modern",
+  layoutTheme: "modern",
+  primaryColor: DEFAULT_PRIMARY_COLOR,
+  secondaryColor: DEFAULT_SECONDARY_COLOR,
+  addresses: [],
+  phones: [],
+  closureEnabled: false,
+  closureStart: "",
+  closureEnd: "",
+  closureReason: "",
+  timezone: DEFAULT_TIMEZONE,
+  hoursEnabled: false,
+  openingHours: DEFAULT_OPENING_HOURS,
+  serviceDelivery: true,
+  serviceDineIn: true,
+  serviceTakeaway: true,
 };
 
 /** Colonnes lues pour les paramètres (lecture publique autorisée par la RLS). */
 export const SITE_SETTINGS_COLUMNS =
-  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links";
+  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway";
 
 function parseSocialLinks(raw: Json | null | undefined): SocialLink[] | null {
   if (!Array.isArray(raw)) return null;
@@ -119,6 +208,69 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
     orderLimitMax: row.order_limit_max ?? null,
     orderLimitPeriodHours: row.order_limit_period_hours ?? null,
     socialLinks: parseSocialLinks(row.social_links) ?? d.socialLinks,
+    displayMode: pick(DISPLAY_MODES, row.display_mode, d.displayMode),
+    headerStyle: pick(HEADER_STYLES, row.header_style, d.headerStyle),
+    layoutTheme: pick(LAYOUT_THEMES, row.layout_theme, d.layoutTheme),
+    primaryColor: normalizeHexColor(row.primary_color) ?? d.primaryColor,
+    secondaryColor: normalizeHexColor(row.secondary_color) ?? d.secondaryColor,
+    addresses: parseAddresses(row.company_addresses),
+    phones: parseCompanyPhones(row.company_phones),
+    closureEnabled: row.closure_enabled === true,
+    closureStart: row.closure_start && isValidDate(row.closure_start) ? row.closure_start : "",
+    closureEnd: row.closure_end && isValidDate(row.closure_end) ? row.closure_end : "",
+    closureReason: row.closure_reason ?? "",
+    timezone: isAllowedTimezone(row.timezone) ? (row.timezone as string) : d.timezone,
+    hoursEnabled: row.opening_hours_enabled === true,
+    openingHours: parseOpeningHours(row.opening_hours),
+    serviceDelivery: row.service_delivery !== false,
+    serviceDineIn: row.service_dine_in !== false,
+    serviceTakeaway: row.service_takeaway !== false,
+  };
+}
+
+function parseAddresses(raw: Json | null | undefined): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((a): a is string => typeof a === "string" && a.trim() !== "").map((a) => a.trim());
+}
+
+function parseCompanyPhones(raw: Json | null | undefined): CompanyPhone[] {
+  if (!Array.isArray(raw)) return [];
+  const phones: CompanyPhone[] = [];
+  raw.forEach((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return;
+    const number = typeof item.number === "string" ? item.number.trim() : "";
+    if (!number) return;
+    phones.push({ id: `phone-${index}`, label: typeof item.label === "string" ? item.label.trim() : "", number });
+  });
+  return phones;
+}
+
+/** Entreprise -> objet attendu par la RPC admin_update_restaurant_company. */
+export function companyToPayload(s: SiteSettings): Json {
+  return {
+    addresses: s.addresses,
+    phones: s.phones.map((p) => ({ label: p.label, number: p.number })),
+    closure_enabled: s.closureEnabled,
+    closure_start: s.closureStart || null,
+    closure_end: s.closureEnd || null,
+    closure_reason: s.closureReason,
+    timezone: s.timezone,
+    opening_hours_enabled: s.hoursEnabled,
+    opening_hours: s.openingHours.map((d) => ({ closed: d.closed, open: d.open, close: d.close })),
+    service_delivery: s.serviceDelivery,
+    service_dine_in: s.serviceDineIn,
+    service_takeaway: s.serviceTakeaway,
+  };
+}
+
+/** Apparence -> objet attendu par la RPC admin_update_restaurant_appearance. */
+export function appearanceToPayload(s: SiteSettings): Json {
+  return {
+    display_mode: s.displayMode,
+    header_style: s.headerStyle,
+    layout_theme: s.layoutTheme,
+    primary_color: s.primaryColor,
+    secondary_color: s.secondaryColor,
   };
 }
 

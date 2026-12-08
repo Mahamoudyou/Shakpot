@@ -44,6 +44,24 @@ export interface Database {
           social_links: Json | null
           updated_at: string | null
           phone_country: string | null
+          display_mode: string | null
+          header_style: string | null
+          layout_theme: string | null
+          primary_color: string | null
+          secondary_color: string | null
+          company_addresses: Json | null
+          company_phones: Json | null
+          closure_enabled: boolean | null
+          closure_start: string | null
+          closure_end: string | null
+          closure_reason: string | null
+          timezone: string | null
+          opening_hours_enabled: boolean | null
+          opening_hours: Json | null
+          service_delivery: boolean | null
+          service_dine_in: boolean | null
+          service_takeaway: boolean | null
+          free_delivery_enabled: boolean | null
         }
         Insert: {
           id?: string
@@ -78,6 +96,10 @@ export interface Database {
           whatsapp_phone: string
           display_phone: string | null
           is_active: boolean
+          delivery_enabled: boolean
+          free_delivery_enabled: boolean
+          free_delivery_start: number | null
+          free_delivery_end: number | null
           created_at: string
         }
         Insert: {
@@ -88,6 +110,10 @@ export interface Database {
           whatsapp_phone: string
           display_phone?: string | null
           is_active?: boolean
+          delivery_enabled?: boolean
+          free_delivery_enabled?: boolean
+          free_delivery_start?: number | null
+          free_delivery_end?: number | null
           created_at?: string
         }
         Update: {
@@ -98,6 +124,10 @@ export interface Database {
           whatsapp_phone?: string
           display_phone?: string | null
           is_active?: boolean
+          delivery_enabled?: boolean
+          free_delivery_enabled?: boolean
+          free_delivery_start?: number | null
+          free_delivery_end?: number | null
           created_at?: string
         }
         Relationships: []
@@ -108,6 +138,7 @@ export interface Database {
           restaurant_id: string
           zone_slug: string
           name: string
+          description: string | null
           branch_slug: string | null
           price: number
           estimated_time: string | null
@@ -121,6 +152,7 @@ export interface Database {
           restaurant_id: string
           zone_slug: string
           name: string
+          description?: string | null
           branch_slug?: string | null
           price: number
           estimated_time?: string | null
@@ -134,6 +166,7 @@ export interface Database {
           restaurant_id?: string
           zone_slug?: string
           name?: string
+          description?: string | null
           branch_slug?: string | null
           price?: number
           estimated_time?: string | null
@@ -610,6 +643,54 @@ export interface Database {
         Returns: Json
       }
       admin_update_restaurant_settings: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_update_restaurant_company: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_set_branch_delivery: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string
+          p_enabled: boolean
+        }
+        Returns: Json
+      }
+      admin_save_delivery_zone: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string
+          p_zone_id: string | null
+          p_name: string
+          p_description: string | null
+          p_price: number
+        }
+        Returns: Json
+      }
+      admin_delete_delivery_zone: {
+        Args: {
+          p_restaurant_id: string
+          p_zone_id: string
+        }
+        Returns: boolean
+      }
+      admin_save_free_delivery: {
+        Args: {
+          p_restaurant_id: string
+          p_enabled: boolean
+          p_branches: Json
+        }
+        Returns: Json
+      }
+      admin_update_restaurant_appearance: {
         Args: {
           p_restaurant_id: string
           p_settings: Json

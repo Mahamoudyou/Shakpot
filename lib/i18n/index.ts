@@ -23,6 +23,14 @@ export function getDictionary(language: string | null | undefined): Dictionary {
  */
 const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Restaurant inexistant ou temporairement fermé\.?$/, () => "This restaurant does not exist or is temporarily closed."],
+  [/^Le restaurant est exceptionnellement fermé/, () => "The restaurant is exceptionally closed: online ordering is suspended until it reopens."],
+  [/^Le restaurant est actuellement fermé/, () => "The restaurant is currently closed: online ordering will resume when it reopens."],
+  [
+    /^Le mode de commande « (.+) » n'est pas disponible/,
+    (m) => `The “${({ Livraison: "Delivery", "Sur place": "Dine in", "À emporter": "Takeaway" } as Record<string, string>)[m[1]] ?? m[1]}” order type is not available at the moment.`,
+  ],
+  [/^La livraison n'est pas disponible pour la branche (.+?)\.?$/, (m) => `Delivery is not available for the ${m[1]} branch.`],
+  [/^La branche est obligatoire pour une commande en livraison/, () => "A branch is required for delivery orders."],
   [/^Le numéro de téléphone du client est obligatoire\.?$/, () => "The customer's phone number is required."],
   [/^Numéro de téléphone invalide\.?$/, () => "Invalid phone number."],
   [

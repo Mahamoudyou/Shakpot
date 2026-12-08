@@ -5,8 +5,10 @@ import { ThemeProvider } from "@/components/layout/ThemeProvider";
 import { CartProvider } from "@/lib/context/CartContext";
 import { RestaurantProvider } from "@/lib/context/RestaurantContext";
 import { SiteSettingsProvider } from "@/lib/context/SiteSettingsContext";
+import { DeliveryProvider } from "@/lib/context/DeliveryContext";
 import { AppShell } from "@/components/layout/AppShell";
 import { fetchSiteSettings } from "@/lib/siteSettings.server";
+import { fetchDeliveryData } from "@/lib/delivery.server";
 import { DEFAULT_SITE_SETTINGS } from "@/lib/siteSettings";
 import { getDictionary } from "@/lib/i18n";
 
@@ -33,23 +35,25 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const settings = await fetchSiteSettings();
+  const [settings, delivery] = await Promise.all([fetchSiteSettings(), fetchDeliveryData()]);
 
   return (
     <html lang={settings?.language ?? DEFAULT_SITE_SETTINGS.language} className="scroll-smooth" suppressHydrationWarning>
       <body className={`${inter.variable} min-h-screen flex flex-col`}>
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
-          enableSystem
+          defaultTheme={settings?.displayMode ?? DEFAULT_SITE_SETTINGS.displayMode}
+          enableSystem={false}
           disableTransitionOnChange
         >
           <SiteSettingsProvider initialSettings={settings}>
-            <RestaurantProvider>
-              <CartProvider>
-                <AppShell>{children}</AppShell>
-              </CartProvider>
-            </RestaurantProvider>
+            <DeliveryProvider initialData={delivery}>
+              <RestaurantProvider>
+                <CartProvider>
+                  <AppShell>{children}</AppShell>
+                </CartProvider>
+              </RestaurantProvider>
+            </DeliveryProvider>
           </SiteSettingsProvider>
         </ThemeProvider>
       </body>

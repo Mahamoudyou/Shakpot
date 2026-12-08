@@ -4,11 +4,11 @@ import Link from "next/link";
 import { MapPin, Phone, Mail, Link as LinkIcon, ShoppingBag, ArrowRight } from "lucide-react";
 import { useCart } from "@/lib/context/CartContext";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
-import { whatsappLink } from "@/lib/config";
 import { digitsOnly, formatPhoneDisplay, socialHref, SocialPlatform } from "@/lib/siteSettings";
 import { SocialIcon } from "@/components/shared/SocialIcon";
-import { BRANCHES } from "@/data/deliveryZones";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { useRestaurantStatus } from "@/lib/useRestaurantStatus";
+import { toMinutes, zonedNow } from "@/lib/businessHours";
 
 // Style de chaque icône de réseau social
 const SOCIAL_STYLES: Record<SocialPlatform, { label: string; className: string; icon: string }> = {
@@ -42,6 +42,16 @@ export function Footer() {
   const { t, price } = useI18n();
   const activeSocials = settings.socialLinks.filter((link) => link.isActive && link.value);
   const nameWords = settings.name.split(/\s+/).filter(Boolean);
+  const status = useRestaurantStatus();
+  // Numéros de Paramètres → Entreprise ; à défaut, le téléphone principal de Paramètres → Général
+  const phones =
+    settings.phones.length > 0
+      ? settings.phones
+      : settings.phone
+        ? [{ id: "main", label: "", number: settings.phone }]
+        : [];
+  // Jour courant dans le fuseau du restaurant (mis en évidence), connu seulement côté navigateur
+  const todayIndex = status ? zonedNow(new Date(), settings.timezone).weekday : -1;
 
   return (
     <footer className="bg-neutral-950 text-neutral-300 border-t border-neutral-800 pt-16 pb-12">
@@ -61,7 +71,7 @@ export function Footer() {
                   <img src={settings.logoUrl} alt={`Logo ${settings.name}`} className="w-full h-full object-contain" />
                 </div>
               ) : (
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-600 to-rose-700 border-2 border-white/20 shadow-lg shadow-primary-600/30 flex items-center justify-center text-white font-black text-xs text-center leading-tight tracking-wider uppercase rotate-[-3deg] hover:rotate-0 transition-transform shrink-0">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-600 to-primary-700 border-2 border-white/20 shadow-lg shadow-primary-600/30 flex items-center justify-center text-on-primary font-black text-xs text-center leading-tight tracking-wider uppercase rotate-[-3deg] hover:rotate-0 transition-transform shrink-0">
                   {nameWords.length > 1 ? (
                     <>
                       {nameWords[0]}
@@ -89,47 +99,37 @@ export function Footer() {
 
             {/* Informations de contact */}
             <div className="space-y-3.5 text-sm text-neutral-400">
-              {/* Adresse */}
-              <div className="flex items-center gap-3">
-                <MapPin className="w-4 h-4 text-primary-500 flex-shrink-0" />
-                <span>{t.footer.address}</span>
-              </div>
+              {/* Adresses (Paramètres → Entreprise) */}
+              {settings.addresses.map((address, i) => (
+                <div key={`${i}-${address}`} className="flex items-start gap-3">
+                  <MapPin className="w-4 h-4 text-primary-500 flex-shrink-0 mt-0.5" />
+                  <span>{address}</span>
+                </div>
+              ))}
 
-              {/* Téléphone principal cliquable */}
-              {settings.phone && (
-                <div className="flex items-center gap-3">
-                  <Phone className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                  <a
-                    href={`tel:+${digitsOnly(settings.phone)}`}
-                    className="hover:text-white hover:underline transition-colors font-medium"
-                  >
-                    {formatPhoneDisplay(settings.phone)}
-                  </a>
+              {/* Téléphones cliquables (Paramètres → Entreprise) */}
+              {phones.length > 0 && (
+                <div className="flex items-start gap-3">
+                  <Phone className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {phones.map((p) => (
+                      <a
+                        key={p.id}
+                        href={`tel:+${digitsOnly(p.number)}`}
+                        className="hover:text-white hover:underline transition-colors font-medium"
+                      >
+                        {p.label && <span className="font-semibold text-neutral-300">{p.label} : </span>}
+                        {formatPhoneDisplay(p.number)}
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
-
-              {/* Numéros WhatsApp des branches */}
-              <div className="flex items-start gap-3">
-                <Phone className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  {BRANCHES.map((branch) => (
-                    <a
-                      key={branch.id}
-                      href={whatsappLink(branch.whatsappPhone)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:text-white hover:underline transition-colors"
-                    >
-                      <span className="font-semibold text-neutral-300">{branch.name}</span> : {branch.displayPhone}
-                    </a>
-                  ))}
-                </div>
-              </div>
 
               {/* Email cliquable */}
               {settings.email && (
                 <div className="flex items-center gap-3">
-                  <Mail className="w-4 h-4 text-amber-500 flex-shrink-0" />
+                  <Mail className="w-4 h-4 text-accent-500 flex-shrink-0" />
                   <a
                     href={`mailto:${settings.email}`}
                     className="hover:text-white hover:underline transition-colors font-medium break-all"
@@ -164,45 +164,40 @@ export function Footer() {
 
           </div>
 
-          {/* Colonne Droite : Horaires d'ouverture nets et précis */}
-          <div className="md:col-span-5 bg-neutral-900/60 p-6 sm:p-7 rounded-2xl border border-neutral-800/80 backdrop-blur-sm">
-            <h4 className="text-lg font-bold text-white mb-5 flex items-center justify-between">
-              <span>{t.footer.openingHours}</span>
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" title={t.footer.openNow} />
-            </h4>
+          {/* Colonne Droite : Horaires d'ouverture (Paramètres → Entreprise) */}
+          {settings.hoursEnabled && (
+            <div className="md:col-span-5 bg-neutral-900/60 p-6 sm:p-7 rounded-2xl border border-neutral-800/80 backdrop-blur-sm">
+              <h4 className="text-lg font-bold text-white mb-5 flex items-center justify-between">
+                <span>{t.footer.openingHours}</span>
+                {status && (
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${status.open ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`}
+                    title={status.open ? t.footer.openNow : t.footer.closedNow}
+                  />
+                )}
+              </h4>
 
-            <div className="space-y-2.5 text-sm">
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-neutral-300">
-                <span className="font-medium">{t.footer.days[0]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-neutral-300">
-                <span className="font-medium">{t.footer.days[1]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-neutral-300">
-                <span className="font-medium">{t.footer.days[2]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-neutral-300">
-                <span className="font-medium">{t.footer.days[3]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-primary-400 font-semibold">
-                <span>{t.footer.days[4]}</span>
-                <span className="font-mono">17:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-neutral-800/60 text-neutral-300">
-                <span className="font-medium">{t.footer.days[5]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
-              </div>
-              <div className="flex justify-between py-1 text-neutral-300">
-                <span className="font-medium">{t.footer.days[6]}</span>
-                <span className="font-mono text-neutral-400">10:00 - 00:00</span>
+              <div className="space-y-2.5 text-sm">
+                {settings.openingHours.map((d, i) => (
+                  <div
+                    key={i}
+                    className={`flex justify-between py-1 ${i < 6 ? "border-b border-neutral-800/60" : ""} ${
+                      i === todayIndex ? "text-primary-400 font-semibold" : "text-neutral-300"
+                    }`}
+                  >
+                    <span className={i === todayIndex ? "" : "font-medium"}>{t.footer.days[i]}</span>
+                    <span className={`font-mono ${i === todayIndex ? "" : "text-neutral-400"}`}>
+                      {d.closed
+                        ? t.footer.dayClosed
+                        : toMinutes(d.open) === toMinutes(d.close)
+                          ? t.footer.open24
+                          : `${d.open} - ${d.close}`}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
-
+          )}
         </div>
 
         {/* Section Panier en bas de page */}
@@ -215,7 +210,7 @@ export function Footer() {
               <div>
                 <h4 className="text-lg font-bold text-white flex items-center gap-2">
                   <span>{t.footer.yourCart}</span>
-                  <span className="text-xs bg-primary-600 text-white font-bold px-2 py-0.5 rounded-full">
+                  <span className="text-xs bg-primary-600 text-on-primary font-bold px-2 py-0.5 rounded-full">
                     {t.common.items(totalItemsCount)}
                   </span>
                 </h4>
@@ -238,7 +233,7 @@ export function Footer() {
                 <button
                   type="button"
                   onClick={() => setIsCartOpen(true)}
-                  className="py-3 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm shadow-xl shadow-primary-600/30 transition-all transform hover:-translate-y-0.5 flex items-center gap-2"
+                  className="py-3 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm shadow-xl shadow-primary-600/30 transition-all transform hover:-translate-y-0.5 flex items-center gap-2"
                 >
                   <span>{t.footer.checkout}</span>
                   <ArrowRight className="w-4 h-4" />

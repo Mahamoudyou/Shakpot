@@ -25,7 +25,7 @@ export function DeliverySection() {
       <div className="container mx-auto px-4">
         
         {/* Grande Bannière de Livraison */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-primary-600 via-rose-600 to-amber-600 text-white shadow-2xl">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-primary-600 via-primary-600 to-accent-600 text-white shadow-2xl">
           
           {/* Motifs et halos d'ambiance en arrière-plan */}
           <div className="absolute top-0 right-0 -translate-y-12 translate-x-12 w-96 h-96 bg-white/10 rounded-full blur-3xl pointer-events-none" />
@@ -51,7 +51,7 @@ export function DeliverySection() {
               
               {/* Badge d'en-tête */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/20 backdrop-blur-md border border-white/25 text-white shadow-sm text-xs font-bold uppercase tracking-wider">
-                <Zap className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                <Zap className="w-3.5 h-3.5 text-accent-300 fill-accent-300" />
                 <span>{t.delivery.badge}</span>
               </div>
 
@@ -68,7 +68,7 @@ export function DeliverySection() {
               {/* Puces de réassurance */}
               <div className="flex flex-wrap items-center justify-center lg:justify-start gap-4 pt-2 text-xs sm:text-sm font-semibold text-white/95">
                 <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">
-                  <Clock className="w-4 h-4 text-amber-300" />
+                  <Clock className="w-4 h-4 text-accent-300" />
                   <span>{t.delivery.inMinutes}</span>
                 </div>
                 <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">

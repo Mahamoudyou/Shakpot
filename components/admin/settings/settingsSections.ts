@@ -1,5 +1,8 @@
 import type { ComponentType } from "react";
 import { GeneralSection } from "./GeneralSection";
+import { AppearanceSection } from "./AppearanceSection";
+import { CompanySection } from "./CompanySection";
+import { DeliverySection } from "./DeliverySection";
 
 /** Propriétés communes reçues par chaque section des paramètres. */
 export interface SettingsSectionProps {
@@ -21,10 +24,10 @@ export interface SettingsSectionDefinition {
  */
 export const SETTINGS_SECTIONS = [
   { id: "general", label: "Général", component: GeneralSection },
-  { id: "appearance", label: "Apparence", component: null },
-  { id: "company", label: "Entreprise", component: null },
+  { id: "appearance", label: "Apparence", component: AppearanceSection },
+  { id: "company", label: "Entreprise", component: CompanySection },
   { id: "taxes", label: "Taxes & Pourboires", component: null },
-  { id: "delivery", label: "Livraison", component: null },
+  { id: "delivery", label: "Livraison", component: DeliverySection },
   { id: "seo", label: "SEO", component: null },
   { id: "legal", label: "Légal", component: null },
   { id: "data", label: "Données", component: null },

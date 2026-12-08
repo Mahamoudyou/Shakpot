@@ -2,15 +2,104 @@
 
 import { Product } from "@/types";
 import { useI18n } from "@/lib/i18n/useI18n";
+import type { LayoutTheme } from "@/lib/siteSettings";
 
 interface ProductCardProps {
   product: Product;
   onSelect?: (product: Product) => void;
+  /** Thème par défaut choisi dans Paramètres → Apparence. */
+  variant?: LayoutTheme;
 }
 
-export function ProductCard({ product, onSelect }: ProductCardProps) {
+export function ProductCard({ product, onSelect, variant = "modern" }: ProductCardProps) {
   const isAvailable = product.is_available !== false;
   const { t, price } = useI18n();
+  const hasPromo = Boolean(product.is_promotion && product.promotion_price);
+  const finalPrice = hasPromo ? (product.promotion_price ?? product.price) : product.price;
+
+  const image = (emojiSize: string) =>
+    product.image_url ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={product.image_url}
+        alt={product.name}
+        draggable={false}
+        className="w-full h-full object-cover md:group-hover:scale-105 transition-transform duration-500"
+      />
+    ) : (
+      <span className={emojiSize}>🍔</span>
+    );
+
+  // Thème « Minimal » : ligne épurée (petite image, nom, description, prix)
+  if (variant === "minimal") {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect && onSelect(product)}
+        className={`group w-full text-left flex items-center gap-4 py-4 px-2 sm:px-3 rounded-xl border-b border-border hover:bg-surface transition-colors cursor-pointer touch-manipulation select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+          isAvailable ? "" : "opacity-70"
+        }`}
+      >
+        <div className={`pointer-events-none w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-xl overflow-hidden bg-muted/20 flex items-center justify-center ${isAvailable ? "" : "grayscale-[40%]"}`}>
+          {image("text-2xl")}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-semibold text-foreground truncate group-hover:text-primary-600 transition-colors">
+              {product.name}
+            </h3>
+            {product.is_promotion && (
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-primary-600">{t.product.promo}</span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-muted line-clamp-2 mt-0.5">{product.description}</p>
+          {!isAvailable && (
+            <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 mt-1">{t.product.outOfStock}</p>
+          )}
+        </div>
+        <div className="shrink-0 text-right">
+          {hasPromo && <p className="text-xs text-muted line-through">{price(product.price)}</p>}
+          <p className={`text-sm sm:text-base font-bold ${hasPromo ? "text-primary-600" : "text-foreground"}`}>
+            {price(finalPrice)}
+          </p>
+        </div>
+      </button>
+    );
+  }
+
+  // Thème « Grid » : tuile image avec nom et prix en surimpression
+  if (variant === "grid") {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect && onSelect(product)}
+        className="group relative w-full aspect-square rounded-2xl overflow-hidden bg-muted/20 text-left cursor-pointer touch-manipulation select-none active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 shadow-sm hover:shadow-xl transition-all"
+      >
+        <div className={`pointer-events-none absolute inset-0 flex items-center justify-center ${isAvailable ? "" : "grayscale-[60%]"}`}>
+          {image("text-5xl")}
+        </div>
+        {product.is_promotion && (
+          <span className="pointer-events-none absolute top-2.5 left-2.5 z-10 bg-secondary-500 text-on-secondary text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
+            {t.product.promo}
+          </span>
+        )}
+        {!isAvailable && (
+          <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 bg-rose-600 text-white text-[10px] sm:text-xs font-black px-2.5 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
+            {t.product.outOfStock}
+          </span>
+        )}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-black/85 via-black/50 to-transparent text-white">
+          <h3 className="text-sm sm:text-lg font-bold line-clamp-1">{product.name}</h3>
+          <div className="flex items-baseline gap-2">
+            <span className="text-sm sm:text-base font-extrabold text-secondary-300">
+              {price(finalPrice)}
+            </span>
+            {hasPromo && <span className="text-xs text-white/70 line-through">{price(product.price)}</span>}
+          </div>
+        </div>
+      </button>
+    );
+  }
 
   return (
     <button
@@ -25,7 +114,7 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
       
       {/* Badge Promotion */}
       {product.is_promotion && (
-        <div className="pointer-events-none select-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 bg-primary-600 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
+        <div className="pointer-events-none select-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 bg-primary-600 text-on-primary text-[10px] sm:text-xs font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md">
           {t.product.promo}
         </div>
       )}

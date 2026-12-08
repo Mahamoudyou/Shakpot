@@ -8,9 +8,6 @@
 export const RESTAURANT_ID =
   process.env.NEXT_PUBLIC_RESTAURANT_ID || "00000000-0000-0000-0000-000000000001";
 
-/** Fuseau horaire officiel de Djibouti (UTC+3), utilisé pour les offres horaires. */
-export const RESTAURANT_TIMEZONE = "Africa/Djibouti";
-
 /** Indique si une instance Supabase réelle est configurée (sinon : mode local / localStorage). */
 export function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";

@@ -32,12 +32,14 @@ import type { Json } from "@/types/database.types";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import {
-  BRANCHES,
-  getDeliveryZonesByBranch,
-  getCalculatedDeliveryFee,
-  isEinguellaFreeDeliveryTime,
-  normalizeBranchId,
-} from "@/data/deliveryZones";
+  branchFreeWindow,
+  deliverableZones,
+  formatMinutes,
+  isFreeDeliveryNow,
+  normalizeBranchSlug,
+  zoneFee,
+} from "@/lib/delivery";
+import { useDelivery } from "@/lib/context/DeliveryContext";
 import { PAYMENT_METHODS } from "@/lib/payments";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
@@ -102,7 +104,7 @@ export function CartDrawer() {
   const [step, setStep] = useState<"cart" | "mode" | "summary">("cart");
 
   // Mode de commande : AUCUNE présélection au départ (null)
-  const [orderMode, setOrderMode] = useState<OrderMode | null>(null);
+  const [chosenMode, setOrderMode] = useState<OrderMode | null>(null);
 
   // Informations client (toujours vierges au démarrage d'une nouvelle commande)
   const [customerName, setCustomerName] = useState("");
@@ -131,6 +133,43 @@ export function CartDrawer() {
   const { settings: siteSettings } = useSiteSettings();
   const { t, price, language } = useI18n();
   const w = t.whatsapp;
+  const { branches, zones, freeDeliveryEnabled } = useDelivery();
+
+  // Branche de la commande (celle du premier article ; un panier ne contient qu'une seule branche).
+  // Branches et zones viennent de Paramètres → Livraison (Supabase), jamais d'une liste codée en dur.
+  const cartBranchId = normalizeBranchSlug(items[0]?.branch?.id || items[0]?.branch?.name);
+  const liveBranch = branches.find((b) => b.id === cartBranchId && b.isActive) ?? null;
+  const branchUnavailable = items.length > 0 && !liveBranch;
+  const primaryBranch = liveBranch ?? {
+    id: cartBranchId,
+    name: items[0]?.branch?.name ?? "",
+    whatsappPhone: "",
+    displayPhone: "",
+  };
+
+  // Vérifier si le panier contient des articles de branches différentes
+  const uniqueBranches = Array.from(
+    new Set(items.map((it) => normalizeBranchSlug(it.branch?.id || it.branch?.name)).filter(Boolean))
+  );
+  const hasMixedBranches = uniqueBranches.length > 1;
+
+  // Zones proposées : uniquement celles de la branche du panier, si sa livraison est activée
+  const availableDeliveryZones = deliverableZones(liveBranch, zones);
+  const branchDeliveryAvailable = availableDeliveryZones.length > 0;
+
+  // Zone sélectionnée actuelle (une zone d'une autre branche n'est jamais retenue)
+  const selectedZone = availableDeliveryZones.find((z) => z.id === deliveryZoneId);
+
+  // Modes de commande activés dans Paramètres → Entreprise → Options de service.
+  // Un mode désactivé n'est ni proposé ni utilisable (le serveur le refuse aussi).
+  // La livraison exige en plus que la branche du panier la propose (Paramètres → Livraison).
+  const enabledModes: OrderMode[] = [
+    ...(siteSettings.serviceDineIn ? (["sur_place"] as const) : []),
+    ...(siteSettings.serviceDelivery && branchDeliveryAvailable ? (["livraison"] as const) : []),
+    ...(siteSettings.serviceTakeaway ? (["en_route"] as const) : []),
+  ];
+  const orderMode = chosenMode && enabledModes.includes(chosenMode) ? chosenMode : null;
+  const noModeAvailable = enabledModes.length === 0;
 
   // Réinitialisation complète du parcours de commande
   const resetCheckoutForm = useCallback(() => {
@@ -153,33 +192,24 @@ export function CartDrawer() {
     setServerOrder(null);
   }, []);
 
-  // Déterminer la branche principale de commande depuis les articles du panier
-  const primaryBranchId = normalizeBranchId(items[0]?.branch?.id || items[0]?.branch?.name) || "balbala_11";
-  const primaryBranch =
-    BRANCHES.find((b) => b.id === primaryBranchId) || BRANCHES[1]; // BALBALA 11 par défaut
-
-  // Vérifier si le panier contient des articles de branches différentes
-  const uniqueBranches = Array.from(
-    new Set(
-      items
-        .map((it) => normalizeBranchId(it.branch?.id || it.branch?.name))
-        .filter(Boolean)
-    )
-  );
-  const hasMixedBranches = uniqueBranches.length > 1;
-
-  // Zones de livraison disponibles filtrées par la branche du panier
-  const availableDeliveryZones = getDeliveryZonesByBranch(primaryBranchId);
-
-  // Zone sélectionnée actuelle
-  const selectedZone = availableDeliveryZones.find((z) => z.id === deliveryZoneId);
-
-  // Frais de livraison calculés (avec gratuité de 11h à 15h pour EINGUELLA)
+  // Livraison gratuite de la branche du panier (Paramètres → Livraison → Livraison gratuite),
+  // évaluée à l'heure du restaurant. Le serveur refait le même calcul et fait foi.
+  const freeWindow = branchFreeWindow(liveBranch, freeDeliveryEnabled);
+  const branchHasFreeOfferNow = branchDeliveryAvailable && isFreeDeliveryNow(freeWindow, siteSettings.timezone);
+  const freeStart = freeWindow ? formatMinutes(freeWindow.start) : "";
+  const freeEnd = freeWindow ? formatMinutes(freeWindow.end) : "";
   const deliveryFee =
-    orderMode === "livraison" && selectedZone ? getCalculatedDeliveryFee(selectedZone) : 0;
-  const isEinguellaFreeNow =
-    primaryBranchId === "einguella" && isEinguellaFreeDeliveryTime();
+    orderMode === "livraison" && selectedZone ? zoneFee(selectedZone, freeWindow, siteSettings.timezone) : 0;
+  const selectedZoneFreeNow = !!selectedZone && branchHasFreeOfferNow;
   const finalTotal = subtotal + deliveryFee;
+
+  // Recalcul périodique pendant que le panier est ouvert (début / fin du créneau de gratuité)
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    if (!isCartOpen || !freeStart) return;
+    const id = window.setInterval(() => setClockTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [isCartOpen, freeStart, freeEnd]);
 
   // Repositionner automatiquement le défilement tout en haut à chaque changement d'étape
   useEffect(() => {
@@ -250,8 +280,14 @@ export function CartDrawer() {
   const validateModeForm = () => {
     const errors: Record<string, string> = {};
 
+    if (branchUnavailable) {
+      errors.orderMode = t.cart.branchUnavailable(primaryBranch.name);
+      setFormErrors(errors);
+      return false;
+    }
+
     if (!orderMode) {
-      errors.orderMode = t.cart.errorMode;
+      errors.orderMode = noModeAvailable ? t.cart.noModes : t.cart.errorMode;
       setFormErrors(errors);
       return false;
     }
@@ -304,14 +340,18 @@ export function CartDrawer() {
 
     // 1. Vérification finale anti-mélange de branches avant d'ouvrir WhatsApp
     const branchIds = Array.from(
-      new Set(
-        items
-          .map((it) => normalizeBranchId(it.branch?.id || it.branch?.name))
-          .filter(Boolean)
-      )
+      new Set(items.map((it) => normalizeBranchSlug(it.branch?.id || it.branch?.name)).filter(Boolean))
     );
     if (branchIds.length > 1) {
       setWhatsappBranchError(t.cart.errorMixedSend);
+      return;
+    }
+    if (branchUnavailable || !liveBranch) {
+      setWhatsappBranchError(t.cart.branchUnavailable(primaryBranch.name));
+      return;
+    }
+    if (orderMode === "livraison" && !selectedZone) {
+      setWhatsappBranchError(t.cart.errorZone);
       return;
     }
     setWhatsappBranchError("");
@@ -397,7 +437,7 @@ export function CartDrawer() {
       message += `🧾 *${w.reference} :* #${certified.reference}\n`;
     }
     message += `📍 *${w.branch} :* *${primaryBranch.name}*\n`;
-    message += `📞 *${w.branchWhatsapp} :* ${primaryBranch.displayPhone}\n`;
+    message += `📞 *${w.branchWhatsapp} :* ${primaryBranch.displayPhone || primaryBranch.whatsappPhone}\n`;
     message += "═══════════════════════════\n\n";
 
     // Informations Client
@@ -415,7 +455,11 @@ export function CartDrawer() {
       message += `• *${w.deliveryZone} :* ${selectedZone?.name || w.notSpecifiedF}\n`;
       message += `• *${w.exactAddress} :* ${deliveryAddress.trim()}\n`;
       if (finalDeliveryFee === 0) {
-        message += `• *${w.deliveryFee} :* ${w.freeEinguella}\n`;
+        message += `• *${w.deliveryFee} :* ${
+          selectedZoneFreeNow && freeStart
+            ? w.freeOffer(primaryBranch.name, freeStart, freeEnd)
+            : `${price(0)} ${w.freeShort}`
+        }\n`;
       } else {
         message += `• *${w.deliveryFee} :* ${price(finalDeliveryFee)}\n`;
       }
@@ -605,7 +649,7 @@ export function CartDrawer() {
                       const menuEl = document.getElementById("menu");
                       if (menuEl) menuEl.scrollIntoView({ behavior: "smooth" });
                     }}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white font-semibold text-sm shadow-md transition-all cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-on-primary font-semibold text-sm shadow-md transition-all cursor-pointer"
                   >
                     <span>{t.cart.discoverMenu}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -728,9 +772,20 @@ export function CartDrawer() {
                   <span>{t.cart.chooseMode}</span>
                   <RequiredDot />
                 </label>
-                <div className="grid grid-cols-3 gap-2.5">
+                {noModeAvailable && (
+                  <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-sm font-semibold flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{t.cart.noModes}</span>
+                  </div>
+                )}
+                <div
+                  className={`grid gap-2.5 ${
+                    enabledModes.length === 1 ? "grid-cols-1" : enabledModes.length === 2 ? "grid-cols-2" : "grid-cols-3"
+                  }`}
+                >
                   
                   {/* Option 1 : Sur place */}
+                  {siteSettings.serviceDineIn && (
                   <button
                     type="button"
                     onClick={() => {
@@ -746,8 +801,10 @@ export function CartDrawer() {
                     <Utensils className="w-5 h-5" />
                     <span className="text-xs sm:text-sm font-semibold">{t.cart.dineIn}</span>
                   </button>
+                  )}
 
                   {/* Option 2 : Livraison */}
+                  {enabledModes.includes("livraison") && (
                   <button
                     type="button"
                     onClick={() => {
@@ -763,8 +820,10 @@ export function CartDrawer() {
                     <Bike className="w-5 h-5" />
                     <span className="text-xs sm:text-sm font-semibold">{t.cart.delivery}</span>
                   </button>
+                  )}
 
                   {/* Option 3 : À emporter */}
+                  {siteSettings.serviceTakeaway && (
                   <button
                     type="button"
                     onClick={() => {
@@ -780,10 +839,23 @@ export function CartDrawer() {
                     <Package className="w-5 h-5" />
                     <span className="text-xs sm:text-sm font-semibold">{t.cart.takeaway}</span>
                   </button>
+                  )}
 
                 </div>
 
-                {formErrors.orderMode && (
+                {branchUnavailable && (
+                  <div className="mt-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{t.cart.branchUnavailable(primaryBranch.name)}</span>
+                  </div>
+                )}
+                {!branchUnavailable && siteSettings.serviceDelivery && !branchDeliveryAvailable && (
+                  <p className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-start gap-2">
+                    <Bike className="w-4 h-4 shrink-0" />
+                    <span>{t.cart.deliveryUnavailable(primaryBranch.name)}</span>
+                  </p>
+                )}
+                {formErrors.orderMode && !noModeAvailable && !branchUnavailable && (
                   <p className="text-xs text-red-500 mt-2 flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{formErrors.orderMode}</span>
@@ -792,7 +864,7 @@ export function CartDrawer() {
               </div>
 
               {/* Si aucun mode n'est sélectionné : message d'invite clair, AUCUN champ affiché */}
-              {!orderMode && (
+              {!orderMode && !noModeAvailable && (
                 <div className="bg-surface-hover/50 border border-dashed border-border rounded-2xl p-6 text-center space-y-2">
                   <div className="w-12 h-12 rounded-full bg-primary-50 dark:bg-primary-950/40 text-primary-600 flex items-center justify-center mx-auto">
                     <Utensils className="w-6 h-6" />
@@ -801,7 +873,9 @@ export function CartDrawer() {
                     {t.cart.selectModeTitle}
                   </h4>
                   <p className="text-xs text-muted max-w-xs mx-auto">
-                    {t.cart.selectModeText(t.cart.dineIn, t.cart.delivery, t.cart.takeaway)}
+                    {t.cart.selectModeText(
+                      enabledModes.map((m) => (m === "sur_place" ? t.cart.dineIn : m === "livraison" ? t.cart.delivery : t.cart.takeaway))
+                    )}
                   </p>
                 </div>
               )}
@@ -907,9 +981,9 @@ export function CartDrawer() {
                           <Bike className="w-4 h-4" />
                           <span>{t.cart.deliveryHeader(primaryBranch.name)}</span>
                         </div>
-                        {isEinguellaFreeNow && (
+                        {branchHasFreeOfferNow && (
                           <span className="text-[10px] bg-emerald-600 text-white font-black px-2 py-0.5 rounded-full animate-pulse">
-                            {t.cart.freeLunchOffer}
+                            {t.cart.freeDeliveryNow}
                           </span>
                         )}
                       </div>
@@ -972,9 +1046,11 @@ export function CartDrawer() {
                           </span>
                           {selectedZone && (
                             <span className="text-[11px] text-primary-600 font-bold">
-                              {isEinguellaFreeNow
-                                ? t.cart.freeHours
-                                : `+${price(selectedZone.price)}`}
+                              {deliveryFee === 0
+                                ? selectedZoneFreeNow && freeStart
+                                  ? t.cart.freeHours(freeStart, freeEnd)
+                                  : t.common.free
+                                : `+${price(deliveryFee)}`}
                             </span>
                           )}
                         </label>
@@ -990,10 +1066,11 @@ export function CartDrawer() {
                         >
                           <option value="">{t.cart.selectZone}</option>
                           {availableDeliveryZones.map((zone) => {
-                            const fee = getCalculatedDeliveryFee(zone);
+                            const fee = zoneFee(zone, freeWindow, siteSettings.timezone);
                             return (
                               <option key={zone.id} value={zone.id}>
-                                {zone.name} — {fee === 0 ? t.common.free : price(fee)} ({zone.estimatedTime})
+                                {zone.name} — {fee === 0 ? t.common.free : price(fee)}
+                                {zone.estimatedTime ? ` (${zone.estimatedTime})` : ""}
                               </option>
                             );
                           })}
@@ -1173,7 +1250,7 @@ export function CartDrawer() {
                         : t.cart.orderTakeaway}
                     </span>
                   </div>
-                  <span className="text-xs bg-primary-600 text-white font-bold px-2.5 py-0.5 rounded-full">
+                  <span className="text-xs bg-primary-600 text-on-primary font-bold px-2.5 py-0.5 rounded-full">
                     {t.cart.branch(primaryBranch.name)}
                   </span>
                 </div>
@@ -1188,7 +1265,7 @@ export function CartDrawer() {
                     <>
                       <p>
                         <strong>{t.cart.zone}</strong> {selectedZone?.name}{" "}
-                        {isEinguellaFreeNow ? `(${t.common.free})` : `(+${price(deliveryFee)})`}
+                        {deliveryFee === 0 ? `(${t.common.free})` : `(+${price(deliveryFee)})`}
                       </p>
                       <p>
                         <strong>{t.cart.addressLabel}</strong> {deliveryAddress}
@@ -1209,7 +1286,7 @@ export function CartDrawer() {
                     </p>
                   )}
                   <p>
-                    <strong>{t.cart.whatsappDestination}</strong> {primaryBranch.displayPhone}
+                    <strong>{t.cart.whatsappDestination}</strong> {primaryBranch.displayPhone || primaryBranch.whatsappPhone}
                   </p>
                   {instructions && (
                     <p className="text-muted pt-1 border-t border-border/40 mt-1">
@@ -1297,7 +1374,7 @@ export function CartDrawer() {
                         <div className="flex items-center justify-between w-full">
                           <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
                             isSelected
-                              ? "bg-primary-600 text-white"
+                              ? "bg-primary-600 text-on-primary"
                               : "bg-surface-hover border border-border text-muted"
                           }`}>
                             {method.badge}
@@ -1305,7 +1382,7 @@ export function CartDrawer() {
 
                           <div className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors ${
                             isSelected
-                              ? "bg-primary-600 border-primary-600 text-white"
+                              ? "bg-primary-600 border-primary-600 text-on-primary"
                               : "border-border bg-surface group-hover:border-primary-400"
                           }`}>
                             {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
@@ -1413,7 +1490,7 @@ export function CartDrawer() {
                   </span>
                   <span className="font-semibold text-primary-600">
                     {selectedZone
-                      ? isEinguellaFreeNow
+                      ? deliveryFee === 0
                         ? `${price(0)} (${t.common.free})`
                         : `+${price(deliveryFee)}`
                       : t.cart.toSelect}
@@ -1435,7 +1512,7 @@ export function CartDrawer() {
               <button
                 type="button"
                 onClick={() => navigateToStep("mode")}
-                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
                 <span>{t.cart.checkout}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -1446,7 +1523,7 @@ export function CartDrawer() {
               <button
                 type="button"
                 onClick={handleProceedToSummary}
-                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
                 <span>{t.cart.seeSummary}</span>
                 <ArrowRight className="w-4 h-4" />

@@ -2,7 +2,13 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { CartItem, Product, SelectedOption } from "@/types";
-import { normalizeBranch, normalizeBranchId } from "@/data/deliveryZones";
+import { normalizeBranchSlug } from "@/lib/delivery";
+
+/** Branche d'un article : identifiant (slug) normalisé, nom conservé tel qu'enregistré. */
+const normalizeBranch = (branch: { id: string; name: string }) => ({
+  id: normalizeBranchSlug(branch.id || branch.name),
+  name: branch.name,
+});
 
 interface AddToCartPayload {
   product: Product;
@@ -59,10 +65,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const stored = localStorage.getItem(STORAGE_KEY);
         const parsed: unknown = stored ? JSON.parse(stored) : null;
         if (Array.isArray(parsed)) {
-          restored = (parsed as CartItem[]).map((it) => ({
-            ...it,
-            branch: it.branch ? normalizeBranch(it.branch) : { id: "balbala_11", name: "BALBALA 11" },
-          }));
+          // Les articles sans branche (très anciens paniers) sont ignorés : la branche est obligatoire
+          restored = (parsed as CartItem[])
+            .filter((it) => it?.branch && (it.branch.id || it.branch.name))
+            .map((it) => ({ ...it, branch: normalizeBranch(it.branch) }));
         }
       }
     } catch (e) {
@@ -94,7 +100,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     // Protection stricte : interdire tout mélange de branches dans un même panier
     if (items.length > 0 && items[0]?.branch) {
-      const currentBranchId = normalizeBranchId(items[0].branch.id);
+      const currentBranchId = normalizeBranchSlug(items[0].branch.id);
       if (currentBranchId && currentBranchId !== incomingBranch.id) {
         const currentBranchName = normalizeBranch(items[0].branch).name;
         return {
