@@ -1,7 +1,12 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.8 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.9 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
 --
+-- V5.9 :
+--   * Paramètres → SEO : titre du site, description, mots-clés, favicon, image de partage social,
+--     identifiant et type de carte Twitter/X, vérification Google Search Console
+--     (colonnes seo_* / favicon_url / og_image_url / twitter_* / google_site_verification de restaurants)
+--   * RPC admin_update_restaurant_seo
 -- V5.8 :
 --   * Paramètres → Livraison → Livraison gratuite : interrupteur général (restaurants.free_delivery_enabled)
 --     et créneau PAR BRANCHE (branches.free_delivery_enabled / free_delivery_start / free_delivery_end,
@@ -110,6 +115,16 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS service_dine_in BOOLEAN 
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS service_takeaway BOOLEAN DEFAULT true;
 -- V5.8 : interrupteur général de la livraison gratuite (créneaux par branche dans public.branches)
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS free_delivery_enabled BOOLEAN NOT NULL DEFAULT false;
+-- V5.9 : Paramètres → SEO (NULL = valeur par défaut : nom du restaurant, description de Général,
+-- logo de Général, image de couverture). N'affecte que les métadonnées, pas le contenu des pages.
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS seo_title TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS seo_description TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS seo_keywords JSONB;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS favicon_url TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS og_image_url TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS twitter_handle TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS twitter_card TEXT DEFAULT 'summary_large_image';
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS google_site_verification TEXT;
 
 -- Insertion idempotente du restaurant principal.
 -- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
@@ -2985,6 +3000,142 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_save_free_delivery(UUID, BOOLEAN, JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_save_free_delivery(UUID, BOOLEAN, JSONB) TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.9 : Paramètres → SEO (titre, description, mots-clés, favicon, image de partage,
+-- Twitter/X, vérification Google Search Console). Réservé aux owners / admins du restaurant.
+-- Ces valeurs ne servent qu'aux métadonnées (onglet du navigateur, moteurs de recherche,
+-- réseaux sociaux, application installée) : elles ne modifient pas le contenu des pages.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_restaurant_seo(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_title TEXT;
+  v_description TEXT;
+  v_keywords JSONB := '[]'::JSONB;
+  v_keyword TEXT;
+  v_seen TEXT[] := ARRAY[]::TEXT[];
+  v_favicon TEXT;
+  v_og_image TEXT;
+  v_handle TEXT;
+  v_card TEXT;
+  v_google TEXT;
+  v_row public.restaurants%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  -- Titre du site (vide = nom du restaurant)
+  v_title := nullif(regexp_replace(trim(coalesce(p_settings ->> 'seo_title', '')), '\s+', ' ', 'g'), '');
+  IF v_title IS NOT NULL AND length(v_title) > 70 THEN
+    RAISE EXCEPTION 'Le titre du site est trop long (70 caractères maximum).';
+  END IF;
+
+  -- Description (vide = description de Paramètres → Général)
+  v_description := nullif(regexp_replace(trim(coalesce(p_settings ->> 'seo_description', '')), '\s+', ' ', 'g'), '');
+  IF v_description IS NOT NULL AND length(v_description) > 300 THEN
+    RAISE EXCEPTION 'La description est trop longue (300 caractères maximum).';
+  END IF;
+
+  -- Mots-clés : liste nettoyée, sans doublon (insensible à la casse)
+  IF p_settings ? 'seo_keywords' AND jsonb_typeof(p_settings -> 'seo_keywords') <> 'null' THEN
+    IF jsonb_typeof(p_settings -> 'seo_keywords') <> 'array' THEN
+      RAISE EXCEPTION 'Format des mots-clés invalide.';
+    END IF;
+    FOR v_keyword IN SELECT jsonb_array_elements_text(p_settings -> 'seo_keywords')
+    LOOP
+      v_keyword := regexp_replace(trim(v_keyword), '\s+', ' ', 'g');
+      CONTINUE WHEN v_keyword = '';
+      IF length(v_keyword) > 60 THEN
+        RAISE EXCEPTION 'Mot-clé trop long (60 caractères maximum) : %', left(v_keyword, 60);
+      END IF;
+      IF v_keyword ~ '[,<>"]' THEN
+        RAISE EXCEPTION 'Un mot-clé ne peut pas contenir de virgule ni les caractères < > " : %', v_keyword;
+      END IF;
+      CONTINUE WHEN lower(v_keyword) = ANY (v_seen);
+      v_seen := v_seen || lower(v_keyword);
+      v_keywords := v_keywords || to_jsonb(v_keyword);
+    END LOOP;
+    IF jsonb_array_length(v_keywords) > 30 THEN
+      RAISE EXCEPTION 'Maximum 30 mots-clés.';
+    END IF;
+  END IF;
+
+  -- Favicon : PNG, JPG ou SVG (formats utilisables aussi pour l'icône de l'application installée)
+  v_favicon := nullif(trim(coalesce(p_settings ->> 'favicon_url', '')), '');
+  IF v_favicon IS NOT NULL AND (
+    length(v_favicon) > 1000 OR v_favicon !~* '^(https://|/)[^\s"<>]+\.(png|jpe?g|svg)(\?[^\s"<>]*)?$'
+  ) THEN
+    RAISE EXCEPTION 'Favicon invalide : utilisez une image PNG, JPG ou SVG.';
+  END IF;
+
+  -- Image de partage social : PNG, JPG, WEBP ou GIF, adresse publique https
+  v_og_image := nullif(trim(coalesce(p_settings ->> 'og_image_url', '')), '');
+  IF v_og_image IS NOT NULL AND (
+    length(v_og_image) > 1000 OR v_og_image !~* '^https://[^\s"<>]+\.(png|jpe?g|webp|gif)(\?[^\s"<>]*)?$'
+  ) THEN
+    RAISE EXCEPTION 'Image de partage invalide : utilisez une image PNG, JPG, WEBP ou GIF.';
+  END IF;
+
+  -- Identifiant Twitter/X : « @nom », « nom » ou lien du profil → « nom »
+  v_handle := trim(coalesce(p_settings ->> 'twitter_handle', ''));
+  v_handle := regexp_replace(v_handle, '^https?://(www\.)?(twitter|x)\.com/', '', 'i');
+  v_handle := regexp_replace(v_handle, '[/?#].*$', '');
+  v_handle := nullif(ltrim(v_handle, '@'), '');
+  IF v_handle IS NOT NULL AND v_handle !~ '^[A-Za-z0-9_]{1,15}$' THEN
+    RAISE EXCEPTION 'Identifiant Twitter/X invalide (15 caractères maximum : lettres, chiffres et _).';
+  END IF;
+
+  v_card := lower(trim(coalesce(p_settings ->> 'twitter_card', 'summary_large_image')));
+  IF v_card NOT IN ('summary', 'summary_large_image') THEN
+    RAISE EXCEPTION 'Type de Twitter Card non pris en charge : %', v_card;
+  END IF;
+
+  -- Google Search Console : code seul ou balise <meta ... content="CODE"> collée telle quelle
+  v_google := trim(coalesce(p_settings ->> 'google_site_verification', ''));
+  IF v_google ~* 'content\s*=\s*["'']' THEN
+    v_google := substring(v_google FROM '(?i)content\s*=\s*["'']([^"'']*)["'']');
+  END IF;
+  v_google := nullif(trim(coalesce(v_google, '')), '');
+  IF v_google IS NOT NULL AND v_google !~ '^[A-Za-z0-9_-]{10,120}$' THEN
+    RAISE EXCEPTION 'Code de vérification Google invalide.';
+  END IF;
+
+  UPDATE public.restaurants
+  SET seo_title = v_title,
+      seo_description = v_description,
+      seo_keywords = v_keywords,
+      favicon_url = v_favicon,
+      og_image_url = v_og_image,
+      twitter_handle = v_handle,
+      twitter_card = v_card,
+      google_site_verification = v_google,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_restaurant_seo FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_seo TO authenticated, service_role;
 
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)

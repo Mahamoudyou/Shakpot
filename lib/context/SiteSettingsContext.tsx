@@ -14,6 +14,9 @@ import {
   settingsToPayload,
   appearanceToPayload,
   companyToPayload,
+  seoToPayload,
+  siteTitle,
+  faviconSource,
   normalizeHexColor,
   readableTextColor,
   DEFAULT_PRIMARY_COLOR,
@@ -41,6 +44,8 @@ interface SiteSettingsContextType {
   saveAppearance: (next: SiteSettings) => Promise<SaveResult>;
   /** Enregistre l'onglet Entreprise (adresses, horaires, fermeture, fuseau, modes de commande). */
   saveCompany: (next: SiteSettings) => Promise<SaveResult>;
+  /** Enregistre l'onglet SEO (titre, description, mots-clés, favicon, partage, Google). */
+  saveSeo: (next: SiteSettings) => Promise<SaveResult>;
 }
 
 const SiteSettingsContext = createContext<SiteSettingsContextType | undefined>(undefined);
@@ -116,7 +121,11 @@ export function SiteSettingsProvider({
 
   const callSaveRpc = useCallback(
     async (
-      rpc: "admin_update_restaurant_settings" | "admin_update_restaurant_appearance" | "admin_update_restaurant_company",
+      rpc:
+        | "admin_update_restaurant_settings"
+        | "admin_update_restaurant_appearance"
+        | "admin_update_restaurant_company"
+        | "admin_update_restaurant_seo",
       next: SiteSettings
     ): Promise<SaveResult> => {
       if (!useSupabase) {
@@ -130,7 +139,9 @@ export function SiteSettingsProvider({
               ? settingsToPayload(next)
               : rpc === "admin_update_restaurant_company"
                 ? companyToPayload(next)
-                : appearanceToPayload(next),
+                : rpc === "admin_update_restaurant_seo"
+                  ? seoToPayload(next)
+                  : appearanceToPayload(next),
         });
         if (error) return { ok: false, error: error.message };
         // Valeurs réellement enregistrées (nettoyées et validées par le serveur)
@@ -159,9 +170,27 @@ export function SiteSettingsProvider({
     (next: SiteSettings) => callSaveRpc("admin_update_restaurant_company", next),
     [callSaveRpc]
   );
+  const saveSeo = useCallback(
+    (next: SiteSettings) => callSaveRpc("admin_update_restaurant_seo", next),
+    [callSaveRpc]
+  );
+
+  // Titre de l'onglet et favicon mis à jour sans rechargement (le HTML servi aux moteurs de
+  // recherche est, lui, régénéré côté serveur : voir generateMetadata dans app/layout.tsx).
+  const title = siteTitle(settings);
+  const favicon = faviconSource(settings);
+  useEffect(() => {
+    if (document.title !== title) document.title = title;
+  }, [title, pathname]);
+  useEffect(() => {
+    if (!favicon) return;
+    document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="shortcut icon"]').forEach((link) => {
+      if (link.href !== favicon) link.href = favicon;
+    });
+  }, [favicon]);
 
   return (
-    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings, saveAppearance, saveCompany }}>
+    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings, saveAppearance, saveCompany, saveSeo }}>
       <BrandColors primary={settings.primaryColor} secondary={settings.secondaryColor} />
       <DisplayModeSync mode={settings.displayMode} />
       {children}

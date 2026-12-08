@@ -62,6 +62,14 @@ export interface Database {
           service_dine_in: boolean | null
           service_takeaway: boolean | null
           free_delivery_enabled: boolean | null
+          seo_title: string | null
+          seo_description: string | null
+          seo_keywords: Json | null
+          favicon_url: string | null
+          og_image_url: string | null
+          twitter_handle: string | null
+          twitter_card: string | null
+          google_site_verification: string | null
         }
         Insert: {
           id?: string
@@ -691,6 +699,13 @@ export interface Database {
         Returns: Json
       }
       admin_update_restaurant_appearance: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_update_restaurant_seo: {
         Args: {
           p_restaurant_id: string
           p_settings: Json

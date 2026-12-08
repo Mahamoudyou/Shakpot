@@ -3,6 +3,7 @@ import { GeneralSection } from "./GeneralSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { CompanySection } from "./CompanySection";
 import { DeliverySection } from "./DeliverySection";
+import { SeoSection } from "./SeoSection";
 
 /** Propriétés communes reçues par chaque section des paramètres. */
 export interface SettingsSectionProps {
@@ -28,7 +29,7 @@ export const SETTINGS_SECTIONS = [
   { id: "company", label: "Entreprise", component: CompanySection },
   { id: "taxes", label: "Taxes & Pourboires", component: null },
   { id: "delivery", label: "Livraison", component: DeliverySection },
-  { id: "seo", label: "SEO", component: null },
+  { id: "seo", label: "SEO", component: SeoSection },
   { id: "legal", label: "Légal", component: null },
   { id: "data", label: "Données", component: null },
 ] as const satisfies readonly SettingsSectionDefinition[];

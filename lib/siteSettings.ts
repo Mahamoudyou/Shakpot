@@ -11,6 +11,14 @@ import { getCurrency } from "@/lib/currency";
 import { DEFAULT_PHONE_COUNTRY, getPhoneCountry, guessCountryFromPhone } from "@/lib/phoneCountries";
 import { DEFAULT_OPENING_HOURS, WeeklySchedule, isValidDate, parseOpeningHours } from "@/lib/businessHours";
 import { DEFAULT_TIMEZONE, isAllowedTimezone } from "@/lib/timezones";
+import {
+  DEFAULT_TWITTER_CARD,
+  FAVICON_FORMATS,
+  TwitterCard,
+  isTwitterCard,
+  normalizeKeywords,
+  shortHash,
+} from "@/lib/seo";
 
 export type RestaurantRow = Database["public"]["Tables"]["restaurants"]["Row"];
 
@@ -71,6 +79,21 @@ export interface SiteSettings {
   serviceDelivery: boolean;
   serviceDineIn: boolean;
   serviceTakeaway: boolean;
+  // --- SEO (Paramètres → SEO) : métadonnées uniquement, jamais affichées dans les pages ---
+  /** Titre de l'onglet du navigateur et des résultats de recherche (vide = nom du restaurant). */
+  seoTitle: string;
+  /** Balise meta description (vide = description de Paramètres → Général). */
+  seoDescription: string;
+  seoKeywords: string[];
+  /** Favicon et icône de l'application installée (null = logo de Paramètres → Général). */
+  faviconUrl: string | null;
+  /** Image Open Graph / Twitter (null = image de couverture). */
+  ogImageUrl: string | null;
+  /** Identifiant Twitter/X sans « @ » (vide si non renseigné). */
+  twitterHandle: string;
+  twitterCard: TwitterCard;
+  /** Code de vérification Google Search Console (vide si non renseigné). */
+  googleSiteVerification: string;
 }
 
 export interface CompanyPhone {
@@ -167,11 +190,19 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   serviceDelivery: true,
   serviceDineIn: true,
   serviceTakeaway: true,
+  seoTitle: "",
+  seoDescription: "",
+  seoKeywords: [],
+  faviconUrl: null,
+  ogImageUrl: null,
+  twitterHandle: "",
+  twitterCard: DEFAULT_TWITTER_CARD,
+  googleSiteVerification: "",
 };
 
 /** Colonnes lues pour les paramètres (lecture publique autorisée par la RLS). */
 export const SITE_SETTINGS_COLUMNS =
-  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway";
+  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification";
 
 function parseSocialLinks(raw: Json | null | undefined): SocialLink[] | null {
   if (!Array.isArray(raw)) return null;
@@ -225,6 +256,56 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
     serviceDelivery: row.service_delivery !== false,
     serviceDineIn: row.service_dine_in !== false,
     serviceTakeaway: row.service_takeaway !== false,
+    seoTitle: row.seo_title ?? "",
+    seoDescription: row.seo_description ?? "",
+    seoKeywords: Array.isArray(row.seo_keywords)
+      ? normalizeKeywords(row.seo_keywords.filter((k): k is string => typeof k === "string"))
+      : [],
+    faviconUrl: row.favicon_url || null,
+    ogImageUrl: row.og_image_url || null,
+    twitterHandle: row.twitter_handle ?? "",
+    twitterCard: isTwitterCard(row.twitter_card) ? row.twitter_card : DEFAULT_TWITTER_CARD,
+    googleSiteVerification: row.google_site_verification ?? "",
+  };
+}
+
+/** Titre réel du site (onglet du navigateur, résultats de recherche, application installée). */
+export function siteTitle(s: SiteSettings): string {
+  return s.seoTitle.trim() || s.name;
+}
+
+/** Description réelle des métadonnées. */
+export function siteDescription(s: SiteSettings): string {
+  return s.seoDescription.trim() || s.description.trim();
+}
+
+/** Image du favicon : celle de l'onglet SEO, sinon le logo du restaurant (null = aucune). */
+export function faviconSource(s: SiteSettings): string | null {
+  return s.faviconUrl || s.logoUrl || null;
+}
+
+/** Image utilisable pour générer les icônes de l'application installée (PNG, JPG ou SVG). */
+export function appIconSource(s: SiteSettings): string | null {
+  const src = faviconSource(s);
+  return src && FAVICON_FORMATS.test(src) ? src : null;
+}
+
+/** Version des icônes : change dès que l'image, le titre ou la couleur primaire changent. */
+export function appIconVersion(s: SiteSettings): string {
+  return shortHash(`${appIconSource(s) ?? ""}|${siteTitle(s)}|${s.primaryColor}`);
+}
+
+/** SEO -> objet attendu par la RPC admin_update_restaurant_seo. */
+export function seoToPayload(s: SiteSettings): Json {
+  return {
+    seo_title: s.seoTitle,
+    seo_description: s.seoDescription,
+    seo_keywords: s.seoKeywords,
+    favicon_url: s.faviconUrl,
+    og_image_url: s.ogImageUrl,
+    twitter_handle: s.twitterHandle,
+    twitter_card: s.twitterCard,
+    google_site_verification: s.googleSiteVerification,
   };
 }
 
