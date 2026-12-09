@@ -17,6 +17,8 @@ export type Product = {
   category_id: string;
   is_available: boolean;
   is_promotion: boolean;
+  /** Ordre d'affichage manuel (1 = premier). null / absent = après les produits numérotés. */
+  display_order?: number | null;
 };
 
 export interface OptionItem {

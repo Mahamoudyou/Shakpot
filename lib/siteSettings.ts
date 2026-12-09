@@ -19,6 +19,7 @@ import {
   normalizeKeywords,
   shortHash,
 } from "@/lib/seo";
+import { HomeDelivery, parseHomeDelivery } from "@/lib/homeDelivery";
 
 export type RestaurantRow = Database["public"]["Tables"]["restaurants"]["Row"];
 
@@ -94,6 +95,9 @@ export interface SiteSettings {
   twitterCard: TwitterCard;
   /** Code de vérification Google Search Console (vide si non renseigné). */
   googleSiteVerification: string;
+  // --- Livraison (Paramètres → Livraison) : bloc « Livraison » de la page d'accueil ---
+  /** null = jamais configuré (textes d'origine + téléphone principal). */
+  homeDelivery: HomeDelivery | null;
 }
 
 export interface CompanyPhone {
@@ -198,11 +202,12 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   twitterHandle: "",
   twitterCard: DEFAULT_TWITTER_CARD,
   googleSiteVerification: "",
+  homeDelivery: null,
 };
 
 /** Colonnes lues pour les paramètres (lecture publique autorisée par la RLS). */
 export const SITE_SETTINGS_COLUMNS =
-  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification";
+  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification, home_delivery";
 
 function parseSocialLinks(raw: Json | null | undefined): SocialLink[] | null {
   if (!Array.isArray(raw)) return null;
@@ -266,6 +271,7 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
     twitterHandle: row.twitter_handle ?? "",
     twitterCard: isTwitterCard(row.twitter_card) ? row.twitter_card : DEFAULT_TWITTER_CARD,
     googleSiteVerification: row.google_site_verification ?? "",
+    homeDelivery: parseHomeDelivery(row.home_delivery),
   };
 }
 

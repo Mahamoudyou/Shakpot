@@ -1,11 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Category, Product, VariationGroup } from "@/types";
 import type { Database } from "@/types/database.types";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { generateUUID, isUUID } from "@/lib/uuid";
+import { normalizeDisplayOrder, sortByDisplayOrder } from "@/lib/productOrder";
 
 // ==================== DONNÉES OFFICIELLES PAR DÉFAUT (AVEC UUIDs VALIDES) ====================
 // Utilisées en mode local (sans Supabase) et comme dernier recours si la base est injoignable
@@ -230,6 +231,7 @@ function mapProduct(p: ProductRow): Product {
     is_available: p.is_available ?? true,
     is_promotion: p.is_promotion ?? false,
     promotion_price: p.promotion_price,
+    display_order: normalizeDisplayOrder(p.display_order),
   };
 }
 
@@ -537,6 +539,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         p_image_url: p.image_url || null,
         p_is_available: p.is_available ?? true,
         p_is_promotion: p.is_promotion ?? false,
+        p_display_order: normalizeDisplayOrder(p.display_order),
       })
     );
 
@@ -570,6 +573,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
   };
 
+  // Ordre d'affichage manuel : appliqué partout (accueil, promotions, administration)
+  const orderedProducts = useMemo(() => sortByDisplayOrder(products), [products]);
+
   // Réinitialisation du menu de démonstration (sans effet sur la base Supabase)
   const resetToDefaults = () => {
     if (useSupabase) return;
@@ -583,7 +589,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       value={{
         categories,
         variations,
-        products,
+        products: orderedProducts,
         isHydrated,
         dataSource: useSupabase ? "supabase" : "local",
         loadError,

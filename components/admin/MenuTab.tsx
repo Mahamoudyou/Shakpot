@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { uploadProductImage } from "@/lib/supabase/storage";
+import { DISPLAY_ORDER_MAX, nextDisplayOrder, normalizeDisplayOrder } from "@/lib/productOrder";
 
 interface MenuTabProps {
   categories: Category[];
@@ -57,6 +58,8 @@ export function MenuTab({
   const [isPromotion, setIsPromotion] = useState(false);
   const [promotionPrice, setPromotionPrice] = useState<number>(0);
   const [description, setDescription] = useState("");
+  // Ordre d'affichage (texte libre du champ ; vide = sans numéro)
+  const [displayOrder, setDisplayOrder] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
@@ -78,6 +81,7 @@ export function MenuTab({
     setIsPromotion(false);
     setPromotionPrice(0);
     setDescription("");
+    setDisplayOrder("");
     setImageUrl("");
     setSelectedImageFile(null);
     setImagePreviewUrl("");
@@ -96,6 +100,7 @@ export function MenuTab({
     setIsPromotion(Boolean(p.is_promotion));
     setPromotionPrice(p.promotion_price || 0);
     setDescription(p.description || "");
+    setDisplayOrder(p.display_order ? String(p.display_order) : "");
     setImageUrl(p.image_url || "");
     setSelectedImageFile(null);
     setImagePreviewUrl(p.image_url || "");
@@ -146,6 +151,11 @@ export function MenuTab({
       setFormError("Le prix doit être supérieur à zéro.");
       return;
     }
+    const finalDisplayOrder = normalizeDisplayOrder(displayOrder);
+    if (displayOrder.trim() !== "" && finalDisplayOrder === null) {
+      setFormError(`L'ordre d'affichage doit être un nombre entier entre 1 et ${DISPLAY_ORDER_MAX} (ou rester vide).`);
+      return;
+    }
 
     let finalImageUrl = imageUrl;
 
@@ -180,6 +190,7 @@ export function MenuTab({
         is_available: isAvailable,
         is_promotion: isPromotion,
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
+        display_order: finalDisplayOrder,
       });
     } else {
       onAddProduct({
@@ -192,6 +203,7 @@ export function MenuTab({
         is_available: isAvailable,
         is_promotion: isPromotion,
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
+        display_order: finalDisplayOrder,
       });
     }
 
@@ -313,9 +325,21 @@ export function MenuTab({
                   </div>
 
                   {/* Badge Catégorie en haut à gauche */}
-                  {cat && (
-                    <div className="absolute top-3 left-3 z-10 px-2.5 py-0.5 rounded-md bg-emerald-600/90 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm">
-                      {cat.name}
+                  {(cat || product.display_order) && (
+                    <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
+                      {product.display_order ? (
+                        <span
+                          className="px-2 py-0.5 rounded-md bg-neutral-900/85 text-white font-extrabold text-[10px] tracking-wider shadow-sm"
+                          title="Ordre d'affichage sur la page d'accueil"
+                        >
+                          N°{product.display_order}
+                        </span>
+                      ) : null}
+                      {cat && (
+                        <span className="px-2.5 py-0.5 rounded-md bg-emerald-600/90 text-white font-extrabold text-[10px] uppercase tracking-wider shadow-sm">
+                          {cat.name}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -579,6 +603,72 @@ export function MenuTab({
                         </option>
                       ))}
                     </select>
+                  </div>
+
+                  {/* Ordre d'affichage sur la page d'accueil (V5.10) */}
+                  <div>
+                    <label htmlFor="product-display-order" className="text-xs font-semibold text-foreground block mb-1.5">
+                      Ordre d&apos;affichage
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        id="product-display-order"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={DISPLAY_ORDER_MAX}
+                        step={1}
+                        placeholder="Ex : 1"
+                        value={displayOrder}
+                        onChange={(e) => setDisplayOrder(e.target.value)}
+                        className="w-full sm:w-32 px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDisplayOrder(
+                              String(nextDisplayOrder(products.filter((p) => p.id !== editingProduct?.id)))
+                            )
+                          }
+                          className="px-3 py-2 rounded-xl border border-border text-xs font-semibold text-foreground hover:bg-surface-hover transition-colors"
+                        >
+                          Mettre en dernier
+                        </button>
+                        {displayOrder !== "" && (
+                          <button
+                            type="button"
+                            onClick={() => setDisplayOrder("")}
+                            className="px-3 py-2 rounded-xl border border-border text-xs font-semibold text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+                          >
+                            Effacer
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-muted mt-1.5 leading-relaxed">
+                      1 = affiché en premier sur la page d&apos;accueil, 2 = en deuxième, etc. Laissé vide, le
+                      produit s&apos;affiche après les produits numérotés.
+                    </p>
+                    {(() => {
+                      const n = normalizeDisplayOrder(displayOrder);
+                      if (displayOrder.trim() !== "" && n === null) {
+                        return (
+                          <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
+                            Indiquez un nombre entier entre 1 et {DISPLAY_ORDER_MAX}.
+                          </p>
+                        );
+                      }
+                      const same = n === null ? [] : products.filter((p) => p.id !== editingProduct?.id && p.display_order === n);
+                      if (same.length === 0) return null;
+                      return (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 leading-relaxed">
+                          Le n°{n} est déjà utilisé par « {same.map((p) => p.name).join(" », « ")} ». Les produits
+                          ayant le même numéro s&apos;affichent l&apos;un après l&apos;autre, le plus ancien en
+                          premier.
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   {/* Prix & Promotion */}

@@ -1070,7 +1070,6 @@ export function CartDrawer() {
                             return (
                               <option key={zone.id} value={zone.id}>
                                 {zone.name} — {fee === 0 ? t.common.free : price(fee)}
-                                {zone.estimatedTime ? ` (${zone.estimatedTime})` : ""}
                               </option>
                             );
                           })}

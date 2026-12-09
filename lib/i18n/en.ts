@@ -201,7 +201,7 @@ export const en: Dictionary = {
     pickupTime: "Preferred pickup time",
     selectPickup: "-- Select a pickup time --",
     pickupOptions: [
-      "As soon as possible (~15-20 min)",
+      "As soon as possible",
       "In 30 minutes",
       "In 45 minutes",
       "In 1 hour",

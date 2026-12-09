@@ -16,6 +16,11 @@ import {
 } from "@/lib/delivery";
 import type { SettingsSectionProps } from "./settingsSections";
 import { FreeDeliveryDraft, FreeDeliveryPanel } from "./FreeDeliveryPanel";
+import { HomeDeliveryPanel, validateHomeDelivery } from "./HomeDeliveryPanel";
+import { HomeDelivery, resolveHomeDelivery } from "@/lib/homeDelivery";
+import { formatPhoneDisplay } from "@/lib/siteSettings";
+import { getPhoneCountry } from "@/lib/phoneCountries";
+import { getDictionary } from "@/lib/i18n";
 
 const inputClass =
   "w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition-shadow disabled:opacity-60 disabled:cursor-not-allowed";
@@ -70,10 +75,35 @@ function Modal({
   );
 }
 
+/** Contenu actuellement affiché sur l'accueil, mis en forme pour le formulaire. */
+function homeDeliveryDraftOf(settings: ReturnType<typeof useSiteSettings>["settings"]): HomeDelivery {
+  const t = getDictionary(settings.language);
+  const resolved = resolveHomeDelivery(
+    settings.homeDelivery,
+    {
+      badge: t.delivery.badge,
+      title: t.delivery.title,
+      text: t.delivery.text,
+      timeNote: t.delivery.inMinutes,
+      areaNote: t.delivery.allCity,
+      footnote: t.delivery.hours,
+      callLabel: t.delivery.callDriver,
+      whatsappLabel: t.delivery.orderVia,
+      whatsappMessage: t.delivery.whatsappGreeting(settings.name),
+    },
+    settings.phone
+  );
+  return {
+    ...resolved,
+    calls: resolved.calls.map((c) => ({ ...c, number: formatPhoneDisplay(c.number) })),
+    whatsapps: resolved.whatsapps.map((w) => ({ ...w, number: formatPhoneDisplay(w.number) })),
+  };
+}
+
 export function DeliverySection({ canEdit, onNotify }: SettingsSectionProps) {
   const { branches, zones, isLoaded, setBranchDelivery, saveZone, deleteZone, freeDeliveryEnabled, saveFreeDelivery } =
     useDelivery();
-  const { settings } = useSiteSettings();
+  const { settings, saveHomeDelivery } = useSiteSettings();
   const { price, symbol } = useAdminCurrency();
 
   // Branche affichée : la première par défaut (les branches viennent de la base, en nombre libre)
@@ -103,7 +133,13 @@ export function DeliverySection({ canEdit, onNotify }: SettingsSectionProps) {
   const [freeErrors, setFreeErrors] = useState<Record<string, string>>({});
   const currentFree = freeDraft ?? savedFree;
   const freeDirty = freeDraft !== null && JSON.stringify(freeDraft) !== JSON.stringify(savedFree);
-  const isDirty = changedBranches.length > 0 || freeDirty;
+  // Bloc « Livraison » de la page d'accueil : brouillon (null = aucune modification)
+  const homeBaseline = homeDeliveryDraftOf(settings);
+  const [homeDraft, setHomeDraft] = useState<HomeDelivery | null>(null);
+  const [homeErrors, setHomeErrors] = useState<Record<string, string>>({});
+  const currentHome = homeDraft ?? homeBaseline;
+  const homeDirty = homeDraft !== null && JSON.stringify(homeDraft) !== JSON.stringify(homeBaseline);
+  const isDirty = changedBranches.length > 0 || freeDirty || homeDirty;
 
   /** Contrôle du formulaire « livraison gratuite » (le serveur refait les mêmes vérifications). */
   const validateFree = (d: FreeDeliveryDraft): Record<string, string> => {
@@ -188,6 +224,18 @@ export function DeliverySection({ canEdit, onNotify }: SettingsSectionProps) {
       onNotify("Livraison gratuite : complétez les horaires avant d'enregistrer.", "error");
       return;
     }
+    const home = homeDirty && homeDraft ? validateHomeDelivery(homeDraft, settings.phoneCountry) : null;
+    setHomeErrors(home?.errors ?? {});
+    if (home && Object.keys(home.errors).length > 0) {
+      onNotify("Bloc Livraison de la page d'accueil : corrigez les champs signalés en rouge.", "error");
+      // Amène le premier champ en erreur à l'écran
+      requestAnimationFrame(() =>
+        document
+          .querySelector("[aria-labelledby='home-delivery-title'] .border-red-500")
+          ?.scrollIntoView({ behavior: "smooth", block: "center" })
+      );
+      return;
+    }
     setIsSaving(true);
     for (const b of changedBranches) {
       const result = await setBranchDelivery(b.id, enabledDraft[b.id]);
@@ -212,9 +260,20 @@ export function DeliverySection({ canEdit, onNotify }: SettingsSectionProps) {
         return;
       }
     }
+    if (home) {
+      const result = await saveHomeDelivery({ ...settings, homeDelivery: home.clean });
+      if (!result.ok) {
+        setIsSaving(false);
+        setEnabledDraft({});
+        setFreeDraft(null);
+        onNotify(result.error || "L'enregistrement du bloc Livraison de la page d'accueil a échoué.", "error");
+        return;
+      }
+    }
     setIsSaving(false);
     setEnabledDraft({});
     setFreeDraft(null);
+    setHomeDraft(null);
     onNotify("Paramètres de livraison enregistrés : le site est à jour.");
   };
 
@@ -395,11 +454,25 @@ export function DeliverySection({ canEdit, onNotify }: SettingsSectionProps) {
         </div>
       )}
 
+      <div className="pt-6 border-t border-border">
+        <HomeDeliveryPanel
+          draft={currentHome}
+          isConfigured={settings.homeDelivery !== null}
+          phoneCountry={getPhoneCountry(settings.phoneCountry)}
+          disabled={disabled}
+          errors={homeErrors}
+          onChange={(next) => {
+            setHomeDraft(next);
+            if (Object.keys(homeErrors).length > 0) setHomeErrors({});
+          }}
+        />
+      </div>
+
       <div className="pt-6 border-t border-border flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
         {isDirty && (
           <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 sm:mr-auto">
             Modifications non enregistrées (
-            {[...changedBranches.map((b) => b.name), ...(freeDirty ? ["livraison gratuite"] : [])].join(", ")})
+            {[...changedBranches.map((b) => b.name), ...(freeDirty ? ["livraison gratuite"] : []), ...(homeDirty ? ["bloc Livraison de l'accueil"] : [])].join(", ")})
           </span>
         )}
         <button

@@ -1,7 +1,12 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.9 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.10 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
 --
+-- V5.10 :
+--   * Produits : ordre d'affichage manuel (products.display_order, 1 = premier ; NULL = après les produits
+--     numérotés) ; RPC admin_upsert_product : nouveau paramètre p_display_order
+--   * Paramètres → Livraison : bloc « Livraison » de la page d'accueil (restaurants.home_delivery)
+--     et RPC admin_update_home_delivery
 -- V5.9 :
 --   * Paramètres → SEO : titre du site, description, mots-clés, favicon, image de partage social,
 --     identifiant et type de carte Twitter/X, vérification Google Search Console
@@ -125,6 +130,9 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS og_image_url TEXT;
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS twitter_handle TEXT;
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS twitter_card TEXT DEFAULT 'summary_large_image';
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS google_site_verification TEXT;
+-- V5.10 : Paramètres → Livraison → bloc « Livraison » de la page d'accueil (textes, image, numéros
+-- d'appel, contacts WhatsApp, boutons). NULL = jamais configuré : contenu d'origine + téléphone principal.
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS home_delivery JSONB;
 
 -- Insertion idempotente du restaurant principal.
 -- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
@@ -625,6 +633,17 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_available BOOLEAN DEFAULT true;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_promotion BOOLEAN DEFAULT false;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
+-- V5.10 : ordre d'affichage manuel (1 = premier). NULL = après les produits numérotés, par date de création.
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS display_order INTEGER;
+
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'products_display_order_range'
+  ) THEN
+    ALTER TABLE public.products ADD CONSTRAINT products_display_order_range
+      CHECK (display_order IS NULL OR display_order BETWEEN 1 AND 9999);
+  END IF;
+END $$;
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -1968,6 +1987,10 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_toggle_product_availability FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_product_availability TO authenticated, service_role;
 
+-- V5.10 : nouveau paramètre p_display_order. L'ancienne signature (11 paramètres) est supprimée
+-- pour éviter toute ambiguïté d'appel ; les appels sans p_display_order restent valides (DEFAULT NULL).
+DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_product_id UUID,
   p_restaurant_id UUID,
@@ -1979,7 +2002,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_promotion_price INTEGER DEFAULT NULL,
   p_image_url TEXT DEFAULT NULL,
   p_is_available BOOLEAN DEFAULT true,
-  p_is_promotion BOOLEAN DEFAULT false
+  p_is_promotion BOOLEAN DEFAULT false,
+  p_display_order INTEGER DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2011,6 +2035,10 @@ BEGIN
     RAISE EXCEPTION 'Prix invalide.';
   END IF;
 
+  IF p_display_order IS NOT NULL AND (p_display_order < 1 OR p_display_order > 9999) THEN
+    RAISE EXCEPTION 'Ordre d''affichage invalide : indiquez un nombre entre 1 et 9999 (ou laissez vide).';
+  END IF;
+
   -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
   v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
   IF EXISTS (
@@ -2022,11 +2050,11 @@ BEGIN
 
   INSERT INTO public.products (
     id, restaurant_id, category_id, name, slug, description,
-    price, promotion_price, image_url, is_available, is_promotion, updated_at
+    price, promotion_price, image_url, is_available, is_promotion, display_order, updated_at
   ) VALUES (
     p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
     p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
-    timezone('utc'::text, now())
+    p_display_order, timezone('utc'::text, now())
   )
   ON CONFLICT (id) DO UPDATE SET
     category_id = EXCLUDED.category_id,
@@ -2038,6 +2066,7 @@ BEGIN
     image_url = EXCLUDED.image_url,
     is_available = EXCLUDED.is_available,
     is_promotion = EXCLUDED.is_promotion,
+    display_order = EXCLUDED.display_order,
     updated_at = timezone('utc'::text, now());
 
   RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);
@@ -3136,6 +3165,157 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_update_restaurant_seo FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_update_restaurant_seo TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.10 : Paramètres → Livraison → Section Livraison de la page d'accueil.
+-- Textes, image, boutons d'appel et contacts WhatsApp propres à chaque restaurant.
+-- Réservé aux owners / admins du restaurant concerné.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_home_delivery(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_title TEXT;
+  v_image TEXT;
+  v_item JSONB;
+  v_number TEXT;
+  v_label TEXT;
+  v_name TEXT;
+  v_message TEXT;
+  v_calls JSONB := '[]'::JSONB;
+  v_whatsapps JSONB := '[]'::JSONB;
+  v_links JSONB := '[]'::JSONB;
+  v_result JSONB;
+  v_row public.restaurants%ROWTYPE;
+  v_key TEXT;
+  v_limits CONSTANT JSONB := '{"badge": 60, "text": 400, "time_note": 40, "area_note": 40, "footnote": 120}'::JSONB;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  v_title := regexp_replace(trim(coalesce(p_settings ->> 'title', '')), '\s+', ' ', 'g');
+  IF v_title = '' THEN
+    RAISE EXCEPTION 'Le titre de la section Livraison est obligatoire.';
+  END IF;
+  IF length(v_title) > 80 THEN
+    RAISE EXCEPTION 'Le titre de la section Livraison est trop long (80 caractères maximum).';
+  END IF;
+  v_result := jsonb_build_object('title', v_title);
+
+  -- Textes facultatifs (vide = non affiché)
+  FOR v_key IN SELECT jsonb_object_keys(v_limits)
+  LOOP
+    v_label := trim(coalesce(p_settings ->> v_key, ''));
+    IF v_key <> 'text' THEN
+      v_label := regexp_replace(v_label, '\s+', ' ', 'g');
+    END IF;
+    IF length(v_label) > (v_limits ->> v_key)::INT THEN
+      RAISE EXCEPTION 'Texte trop long dans la section Livraison (% caractères maximum).', v_limits ->> v_key;
+    END IF;
+    v_result := v_result || jsonb_build_object(v_key, v_label);
+  END LOOP;
+
+  -- Image (facultative) : adresse https ou chemin local, formats image courants
+  v_image := nullif(trim(coalesce(p_settings ->> 'image_url', '')), '');
+  IF v_image IS NOT NULL AND (
+    length(v_image) > 1000 OR v_image !~* '^(https://|/)[^\s"<>]+\.(png|jpe?g|webp|gif|avif)(\?[^\s"<>]*)?$'
+  ) THEN
+    RAISE EXCEPTION 'Image de la section Livraison invalide : utilisez une image PNG, JPG, WEBP, GIF ou AVIF.';
+  END IF;
+  v_result := v_result || jsonb_build_object('image_url', v_image);
+
+  -- Boutons d'appel : [{label, number}] (numéro au format international « +25377… »)
+  IF p_settings ? 'calls' AND jsonb_typeof(p_settings -> 'calls') <> 'null' THEN
+    IF jsonb_typeof(p_settings -> 'calls') <> 'array' OR jsonb_array_length(p_settings -> 'calls') > 6 THEN
+      RAISE EXCEPTION 'Maximum 6 numéros d''appel.';
+    END IF;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_settings -> 'calls')
+    LOOP
+      IF jsonb_typeof(v_item) <> 'object' THEN RAISE EXCEPTION 'Format des numéros invalide.'; END IF;
+      v_number := regexp_replace(coalesce(v_item ->> 'number', ''), '[\s().-]', '', 'g');
+      v_label := regexp_replace(trim(coalesce(v_item ->> 'label', '')), '\s+', ' ', 'g');
+      IF v_number !~ '^\+[0-9]{6,15}$' THEN
+        RAISE EXCEPTION 'Numéro d''appel invalide : %', coalesce(v_item ->> 'number', '');
+      END IF;
+      IF length(v_label) > 40 THEN RAISE EXCEPTION 'Libellé de bouton trop long (40 caractères maximum).'; END IF;
+      v_calls := v_calls || jsonb_build_object('label', v_label, 'number', v_number);
+    END LOOP;
+  END IF;
+
+  -- Contacts WhatsApp : [{label, name, number, message}]
+  IF p_settings ? 'whatsapps' AND jsonb_typeof(p_settings -> 'whatsapps') <> 'null' THEN
+    IF jsonb_typeof(p_settings -> 'whatsapps') <> 'array' OR jsonb_array_length(p_settings -> 'whatsapps') > 6 THEN
+      RAISE EXCEPTION 'Maximum 6 contacts WhatsApp.';
+    END IF;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_settings -> 'whatsapps')
+    LOOP
+      IF jsonb_typeof(v_item) <> 'object' THEN RAISE EXCEPTION 'Format des contacts WhatsApp invalide.'; END IF;
+      v_number := regexp_replace(coalesce(v_item ->> 'number', ''), '[\s().-]', '', 'g');
+      v_label := regexp_replace(trim(coalesce(v_item ->> 'label', '')), '\s+', ' ', 'g');
+      v_name := regexp_replace(trim(coalesce(v_item ->> 'name', '')), '\s+', ' ', 'g');
+      v_message := trim(coalesce(v_item ->> 'message', ''));
+      IF v_number !~ '^\+[0-9]{6,15}$' THEN
+        RAISE EXCEPTION 'Numéro WhatsApp invalide : %', coalesce(v_item ->> 'number', '');
+      END IF;
+      IF length(v_label) > 40 OR length(v_name) > 40 THEN
+        RAISE EXCEPTION 'Libellé de bouton trop long (40 caractères maximum).';
+      END IF;
+      IF length(v_message) > 300 THEN
+        RAISE EXCEPTION 'Message WhatsApp trop long (300 caractères maximum).';
+      END IF;
+      v_whatsapps := v_whatsapps || jsonb_build_object('label', v_label, 'name', v_name, 'number', v_number, 'message', v_message);
+    END LOOP;
+  END IF;
+
+  -- Autres boutons (liens) : [{label, url}] — https://…, /page, #section ou mailto:
+  IF p_settings ? 'links' AND jsonb_typeof(p_settings -> 'links') <> 'null' THEN
+    IF jsonb_typeof(p_settings -> 'links') <> 'array' OR jsonb_array_length(p_settings -> 'links') > 4 THEN
+      RAISE EXCEPTION 'Maximum 4 boutons de lien.';
+    END IF;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_settings -> 'links')
+    LOOP
+      IF jsonb_typeof(v_item) <> 'object' THEN RAISE EXCEPTION 'Format des boutons invalide.'; END IF;
+      v_label := regexp_replace(trim(coalesce(v_item ->> 'label', '')), '\s+', ' ', 'g');
+      v_number := trim(coalesce(v_item ->> 'url', ''));
+      IF v_label = '' OR length(v_label) > 40 THEN
+        RAISE EXCEPTION 'Chaque bouton doit avoir un texte (40 caractères maximum).';
+      END IF;
+      IF length(v_number) > 500 OR v_number !~ '^(https://[^\s"<>]+|/[^\s"<>]*|#[A-Za-z0-9_-]+|mailto:[^\s"<>]+)$' THEN
+        RAISE EXCEPTION 'Lien de bouton invalide : %', v_number;
+      END IF;
+      v_links := v_links || jsonb_build_object('label', v_label, 'url', v_number);
+    END LOOP;
+  END IF;
+
+  v_result := v_result || jsonb_build_object('calls', v_calls, 'whatsapps', v_whatsapps, 'links', v_links);
+
+  UPDATE public.restaurants
+  SET home_delivery = v_result,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_home_delivery FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_home_delivery TO authenticated, service_role;
 
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)

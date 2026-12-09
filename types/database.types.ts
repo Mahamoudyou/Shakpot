@@ -70,6 +70,7 @@ export interface Database {
           twitter_handle: string | null
           twitter_card: string | null
           google_site_verification: string | null
+          home_delivery: Json | null
         }
         Insert: {
           id?: string
@@ -288,6 +289,7 @@ export interface Database {
           image_url: string | null
           is_available: boolean
           is_promotion: boolean
+          display_order: number | null
           created_at: string
           updated_at: string
         }
@@ -303,6 +305,7 @@ export interface Database {
           image_url?: string | null
           is_available?: boolean
           is_promotion?: boolean
+          display_order?: number | null
           created_at?: string
           updated_at?: string
         }
@@ -318,6 +321,7 @@ export interface Database {
           image_url?: string | null
           is_available?: boolean
           is_promotion?: boolean
+          display_order?: number | null
           created_at?: string
           updated_at?: string
         }
@@ -606,6 +610,7 @@ export interface Database {
           p_image_url?: string | null
           p_is_available?: boolean
           p_is_promotion?: boolean
+          p_display_order?: number | null
         }
         Returns: Json
       }
@@ -706,6 +711,13 @@ export interface Database {
         Returns: Json
       }
       admin_update_restaurant_seo: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_update_home_delivery: {
         Args: {
           p_restaurant_id: string
           p_settings: Json

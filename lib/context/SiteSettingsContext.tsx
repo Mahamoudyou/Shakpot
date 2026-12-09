@@ -5,6 +5,7 @@ import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { homeDeliveryToPayload } from "@/lib/homeDelivery";
 import {
   DEFAULT_SITE_SETTINGS,
   SITE_SETTINGS_COLUMNS,
@@ -46,6 +47,8 @@ interface SiteSettingsContextType {
   saveCompany: (next: SiteSettings) => Promise<SaveResult>;
   /** Enregistre l'onglet SEO (titre, description, mots-clés, favicon, partage, Google). */
   saveSeo: (next: SiteSettings) => Promise<SaveResult>;
+  /** Enregistre le bloc « Livraison » de la page d'accueil (Paramètres → Livraison). */
+  saveHomeDelivery: (next: SiteSettings) => Promise<SaveResult>;
 }
 
 const SiteSettingsContext = createContext<SiteSettingsContextType | undefined>(undefined);
@@ -125,7 +128,8 @@ export function SiteSettingsProvider({
         | "admin_update_restaurant_settings"
         | "admin_update_restaurant_appearance"
         | "admin_update_restaurant_company"
-        | "admin_update_restaurant_seo",
+        | "admin_update_restaurant_seo"
+        | "admin_update_home_delivery",
       next: SiteSettings
     ): Promise<SaveResult> => {
       if (!useSupabase) {
@@ -141,7 +145,9 @@ export function SiteSettingsProvider({
                 ? companyToPayload(next)
                 : rpc === "admin_update_restaurant_seo"
                   ? seoToPayload(next)
-                  : appearanceToPayload(next),
+                  : rpc === "admin_update_home_delivery"
+                    ? next.homeDelivery ? homeDeliveryToPayload(next.homeDelivery) : null
+                    : appearanceToPayload(next),
         });
         if (error) return { ok: false, error: error.message };
         // Valeurs réellement enregistrées (nettoyées et validées par le serveur)
@@ -174,6 +180,10 @@ export function SiteSettingsProvider({
     (next: SiteSettings) => callSaveRpc("admin_update_restaurant_seo", next),
     [callSaveRpc]
   );
+  const saveHomeDelivery = useCallback(
+    (next: SiteSettings) => callSaveRpc("admin_update_home_delivery", next),
+    [callSaveRpc]
+  );
 
   // Titre de l'onglet et favicon mis à jour sans rechargement (le HTML servi aux moteurs de
   // recherche est, lui, régénéré côté serveur : voir generateMetadata dans app/layout.tsx).
@@ -190,7 +200,7 @@ export function SiteSettingsProvider({
   }, [favicon]);
 
   return (
-    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings, saveAppearance, saveCompany, saveSeo }}>
+    <SiteSettingsContext.Provider value={{ settings, isLoaded, reload, saveSettings, saveAppearance, saveCompany, saveSeo, saveHomeDelivery }}>
       <BrandColors primary={settings.primaryColor} secondary={settings.secondaryColor} />
       <DisplayModeSync mode={settings.displayMode} />
       {children}

@@ -200,7 +200,7 @@ export const fr = {
     pickupTime: "Heure de récupération souhaitée",
     selectPickup: "-- Sélectionnez l'heure de retrait --",
     pickupOptions: [
-      "Au plus vite (~15-20 min)",
+      "Au plus vite",
       "Dans 30 minutes",
       "Dans 45 minutes",
       "Dans 1 heure",
