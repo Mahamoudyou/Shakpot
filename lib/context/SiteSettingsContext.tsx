@@ -114,13 +114,8 @@ export function SiteSettingsProvider({
     };
   }, [reload, useSupabase]);
 
-  // Langue de la page (lecteurs d'écran, correcteur) mise à jour sans rechargement.
-  // L'administration est toujours en français (évite la traduction automatique du navigateur).
+  // Langue de la page (<html lang>) : gérée par components/layout/LanguageGate (langue du visiteur).
   const pathname = usePathname();
-  const isAdminPage = pathname?.startsWith("/admin") ?? false;
-  useEffect(() => {
-    document.documentElement.lang = isAdminPage ? "fr" : settings.language;
-  }, [settings.language, isAdminPage]);
 
   const callSaveRpc = useCallback(
     async (

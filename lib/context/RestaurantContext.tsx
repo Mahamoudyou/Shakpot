@@ -6,7 +6,7 @@ import type { Database } from "@/types/database.types";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { generateUUID, isUUID } from "@/lib/uuid";
-import { normalizeDisplayOrder, sortByDisplayOrder } from "@/lib/productOrder";
+import { normalizeDisplayOrder, normalizeVariationOrder, sortByDisplayOrder } from "@/lib/productOrder";
 
 // ==================== DONNÉES OFFICIELLES PAR DÉFAUT (AVEC UUIDs VALIDES) ====================
 // Utilisées en mode local (sans Supabase) et comme dernier recours si la base est injoignable
@@ -232,6 +232,7 @@ function mapProduct(p: ProductRow): Product {
     is_promotion: p.is_promotion ?? false,
     promotion_price: p.promotion_price,
     display_order: normalizeDisplayOrder(p.display_order),
+    variation_order: normalizeVariationOrder(p.variation_order),
   };
 }
 
@@ -540,6 +541,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         p_is_available: p.is_available ?? true,
         p_is_promotion: p.is_promotion ?? false,
         p_display_order: normalizeDisplayOrder(p.display_order),
+        // Seulement les groupes encore existants (un groupe supprimé serait refusé par le serveur)
+        p_variation_order: Object.fromEntries(
+          Object.entries(normalizeVariationOrder(p.variation_order) ?? {}).filter(([id]) =>
+            variations.some((v) => v.id === id)
+          )
+        ),
       })
     );
 

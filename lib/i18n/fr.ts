@@ -256,6 +256,23 @@ export const fr = {
     seeSummary: "VOIR LE RÉCAPITULATIF",
     saving: "Enregistrement de la commande…",
     sendWhatsapp: (branch: string) => `Envoyer sur WhatsApp (${branch})`,
+
+    // Méthodes de paiement configurées par le restaurant (par branche)
+    paymentHintBranch: (branch: string) => `Moyens de paiement acceptés par la branche ${branch} :`,
+    paymentNoMethods: (branch: string) =>
+      `Aucun moyen de paiement n'est encore disponible pour la branche ${branch}. Merci de contacter directement le restaurant.`,
+    merchantCode: "Code marchand",
+    copy: "Copier",
+    copied: "Copié !",
+    copyCode: "Copier le code marchand",
+    copyFailed: "Copie impossible : appuyez longuement sur le code pour le copier.",
+    scanQr: "Scannez ce QR code avec votre application de paiement",
+    qrAlt: (name: string) => `QR code de paiement ${name}`,
+    payInstruction:
+      "Copiez notre code marchand, ouvrez votre application de paiement, collez le code et effectuez votre paiement.",
+    restaurantNote: "Consigne du restaurant",
+    payOnDelivery: "Vous payez à la réception de votre commande.",
+    orderRefused: "Commande refusée :",
   },
 
   payments: {
@@ -266,6 +283,14 @@ export const fr = {
     kakpay: "Portefeuille mobile",
     cacpay: "CAC Bank Mobile",
   } as Record<string, string>,
+
+  /** Choix de la langue du site (fenêtre de première visite + sélecteur). */
+  language: {
+    choose: "Choisissez votre langue",
+    chooseHint: "Vous pourrez la changer à tout moment.",
+    change: "Changer de langue",
+    label: "Langue",
+  },
 
   /** Message WhatsApp envoyé au restaurant. */
   whatsapp: {
@@ -302,6 +327,7 @@ export const fr = {
     freeShort: "(GRATUIT)",
     totalToPay: "MONTANT TOTAL À RÉGLER",
     paymentMethod: "Moyen de paiement choisi",
+    merchantCode: "Code marchand",
     thanks: "Merci de bien vouloir confirmer la prise en charge de ma commande ! 🙏",
   },
 };

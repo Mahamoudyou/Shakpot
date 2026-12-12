@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Settings, Menu, X } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
@@ -55,6 +56,7 @@ export function Header() {
 
   const actions = (
     <>
+      <LanguageSwitcher />
       <ThemeToggle />
       {/* Bouton Paramètres / Admin */}
       <Link

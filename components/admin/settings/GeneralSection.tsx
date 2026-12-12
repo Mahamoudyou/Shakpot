@@ -5,14 +5,18 @@ import { Building2, Info, Shield, Share2, Plus, X, Loader2, MessageCircle, Hash 
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import {
   LANGUAGE_OPTIONS,
+  LanguageScope,
   SOCIAL_PLATFORMS,
+  SiteLanguage,
   SiteSettings,
+  validateLanguageScopes,
   SocialLink,
   SocialPlatform,
   digitsOnly,
   splitPhone,
 } from "@/lib/siteSettings";
-import { PAYMENT_METHODS } from "@/lib/payments";
+import { PAYMENT_METHODS, usesCustomPayments } from "@/lib/payments";
+import { usePayments } from "@/lib/context/PaymentContext";
 import { CURRENCIES, formatPrice } from "@/lib/currency";
 import { getPhoneCountry } from "@/lib/phoneCountries";
 import { examplePhone, validatePhone } from "@/lib/phoneValidation";
@@ -45,6 +49,8 @@ function SocialInputIcon({ platform }: { platform: SocialPlatform }) {
 /** Validation côté navigateur (le serveur revalide tout) : renvoie un message d'erreur ou null. */
 function validate(s: SiteSettings): string | null {
   if (!s.name.trim()) return "Le nom du restaurant est obligatoire.";
+  const languageProblem = validateLanguageScopes(s.language, s.languageScopes);
+  if (languageProblem) return languageProblem;
   if (s.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) return "Adresse email invalide.";
   if ((s.orderLimitMax === null) !== (s.orderLimitPeriodHours === null)) {
     return "Renseignez à la fois le nombre maximum de commandes et la période (ou laissez les deux vides).";
@@ -76,6 +82,7 @@ function parseLimit(value: string): number | null {
 
 export function GeneralSection({ canEdit, onNotify }: SettingsSectionProps) {
   const { settings, isLoaded, saveSettings } = useSiteSettings();
+  const { methods: paymentMethods } = usePayments();
 
   // Brouillon modifié par le formulaire ; « baseline » = dernière version connue de la base
   const [baseline, setBaseline] = useState<SiteSettings>(settings);
@@ -248,28 +255,90 @@ export function GeneralSection({ canEdit, onNotify }: SettingsSectionProps) {
 
         <div className="flex items-start gap-3 p-4 rounded-xl border border-amber-400/60 bg-amber-400/10 text-foreground text-sm">
           <Info className="w-5 h-5 shrink-0 text-amber-600" />
-          <p>
-            Moyens de paiement disponibles :{" "}
-            <strong>{PAYMENT_METHODS.map((m) => m.name).join(", ")}</strong>
-          </p>
+          {usesCustomPayments(paymentMethods) ? (
+            <p>
+              Les moyens de paiement proposés aux clients se gèrent <strong>par branche</strong> dans le menu{" "}
+              <strong>Paiements</strong>.
+            </p>
+          ) : (
+            <p>
+              Moyens de paiement disponibles :{" "}
+              <strong>{PAYMENT_METHODS.map((m) => m.name).join(", ")}</strong>. Pour proposer vos propres
+              méthodes (QR code, code marchand) par branche, utilisez le menu <strong>Paiements</strong>.
+            </p>
+          )}
         </div>
 
         <div>
-          <label htmlFor="settings-language" className={labelClass}>Langue</label>
+          <label htmlFor="settings-language" className={labelClass}>Langue par défaut</label>
           <select
             id="settings-language"
             className={inputClass}
             value={draft.language}
             disabled={disabled}
-            onChange={(e) => update({ language: e.target.value })}
+            onChange={(e) => {
+              const code = e.target.value as SiteLanguage;
+              const current = draft.languageScopes[code];
+              // La langue par défaut est forcément proposée aux clients
+              const scope: LanguageScope = current === "admin" || current === "both" ? "both" : "client";
+              update({ language: code, languageScopes: { ...draft.languageScopes, [code]: scope } });
+            }}
           >
             {LANGUAGE_OPTIONS.map((l) => (
-              <option key={l.value} value={l.value}>{`${l.code} ${l.label}`}</option>
+              <option key={l.value} value={l.value}>{`${l.code} ${l.frLabel}${l.label !== l.frLabel ? ` (${l.label})` : ""}`}</option>
             ))}
           </select>
           <p className="text-xs text-muted mt-1.5">
-            Langue de tout le site client (menus, boutons, panier, messages). Les noms et descriptions de vos
-            plats restent tels que vous les avez saisis.
+            Langue affichée tant que le visiteur n&apos;a pas choisi la sienne, et langue des messages WhatsApp
+            envoyés au restaurant. Les noms et descriptions de vos plats restent tels que vous les avez saisis
+            (jamais traduits automatiquement).
+          </p>
+        </div>
+
+        <div>
+          <p className={labelClass}>Langues activées</p>
+          <div className="rounded-xl border border-border divide-y divide-border overflow-hidden">
+            {LANGUAGE_OPTIONS.map((l) => {
+              const isDefault = l.value === draft.language;
+              const scope = draft.languageScopes[l.value] ?? "";
+              return (
+                <div key={l.value} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 bg-surface">
+                  <label htmlFor={`settings-scope-${l.value}`} className="flex items-center gap-2 text-sm text-foreground min-w-0">
+                    <span className="text-[11px] font-black text-muted w-7 shrink-0">{l.code}</span>
+                    <span className="font-semibold">{l.frLabel}</span>
+                    {l.label !== l.frLabel && <span className="text-muted" lang={l.value}>{l.label}</span>}
+                    {isDefault && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                        par défaut
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    id={`settings-scope-${l.value}`}
+                    className={`${inputClass} sm:w-56`}
+                    value={scope}
+                    disabled={disabled}
+                    onChange={(e) => {
+                      const next = { ...draft.languageScopes };
+                      if (e.target.value) next[l.value] = e.target.value as LanguageScope;
+                      else delete next[l.value];
+                      update({ languageScopes: next });
+                    }}
+                  >
+                    {!isDefault && <option value="">Désactivée</option>}
+                    <option value="client">Appliquer aux clients</option>
+                    {!isDefault && <option value="admin">Appliquer à l&apos;administration</option>}
+                    <option value="both">Appliquer aux deux</option>
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted mt-1.5">
+            Les langues « clients » sont proposées aux visiteurs : à leur première visite, une fenêtre leur demande
+            de choisir leur langue (si au moins deux langues sont activées), puis un bouton dans l&apos;en-tête permet
+            d&apos;en changer. L&apos;administration reste pour le moment en français : le choix « administration »
+            est enregistré pour sa future traduction.
           </p>
         </div>
 

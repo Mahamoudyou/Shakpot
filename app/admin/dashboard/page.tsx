@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ClipboardList,
+  CreditCard,
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { createClient } from "@/lib/supabase/client";
@@ -25,9 +26,10 @@ import { VariationsTab } from "@/components/admin/VariationsTab";
 import { MenuTab } from "@/components/admin/MenuTab";
 import { OrdersTab } from "@/components/admin/OrdersTab";
 import { SettingsTab } from "@/components/admin/settings/SettingsTab";
+import { PaymentsTab } from "@/components/admin/PaymentsTab";
 import { useAdminSession, canManageMenu } from "@/components/admin/AdminSession";
 
-type MainTab = "dashboard" | "orders" | "products" | "settings";
+type MainTab = "dashboard" | "orders" | "products" | "payments" | "settings";
 type ProductSubTab = "categories" | "variations" | "menu";
 
 interface Toast {
@@ -100,6 +102,7 @@ export default function AdminDashboardPage() {
     { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
     { id: "orders", label: "Commandes", icon: ClipboardList },
     { id: "products", label: "Produits", icon: Package },
+    { id: "payments", label: "Paiements", icon: CreditCard },
     { id: "settings", label: "Paramètres", icon: Settings },
   ];
 
@@ -410,6 +413,9 @@ export default function AdminDashboardPage() {
           )}
 
           {/* ==================== VUE 4 : PARAMÈTRES (ONGLETS) ==================== */}
+          {/* ==================== VUE : PAIEMENTS (par branche) ==================== */}
+          {activeTab === "payments" && <PaymentsTab canEdit={isMenuManager} onNotify={showToast} />}
+
           {activeTab === "settings" && <SettingsTab canEdit={isMenuManager} onNotify={showToast} />}
 
         </div>

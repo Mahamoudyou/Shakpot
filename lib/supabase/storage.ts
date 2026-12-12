@@ -4,7 +4,7 @@ import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 export const DEFAULT_RESTAURANT_ID = RESTAURANT_ID;
 
 /** Dossiers d'images du restaurant dans le bucket « restaurant-media ». */
-export const MEDIA_FOLDERS = ["logos", "covers", "products", "categories", "seo", "delivery"] as const;
+export const MEDIA_FOLDERS = ["logos", "covers", "products", "categories", "seo", "delivery", "payments"] as const;
 export type MediaFolder = (typeof MEDIA_FOLDERS)[number];
 
 export interface MediaItem {

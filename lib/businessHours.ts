@@ -4,6 +4,8 @@
 // La même règle est appliquée côté serveur par public.restaurant_closed_reason (supabase.sql).
 // ==============================================================================
 
+import { dateLocaleFor } from "@/lib/currency";
+
 /** Horaires d'un jour ; « 00:00 » en fermeture = minuit. Fermeture < ouverture = passe minuit. */
 export interface DaySchedule {
   closed: boolean;
@@ -172,7 +174,8 @@ export function getRestaurantStatus(settings: ScheduleSettings, date: Date = new
 /** « 2026-04-05 » → « 5 avril 2026 » / « April 5, 2026 ». */
 export function formatLocalDate(value: string, language: string): string {
   if (!isValidDate(value)) return value;
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "fr-FR", {
+  // Calendrier grégorien imposé (l'amharique utiliserait sinon le calendrier éthiopien)
+  return new Intl.DateTimeFormat(`${dateLocaleFor(language)}-u-ca-gregory`, {
     day: "numeric",
     month: "long",
     year: "numeric",

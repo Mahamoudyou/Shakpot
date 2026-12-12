@@ -40,10 +40,13 @@ import {
   zoneFee,
 } from "@/lib/delivery";
 import { useDelivery } from "@/lib/context/DeliveryContext";
-import { PAYMENT_METHODS } from "@/lib/payments";
+import { PAYMENT_METHODS, methodsForBranch, usesCustomPayments } from "@/lib/payments";
+import { usePayments } from "@/lib/context/PaymentContext";
+import { BranchPaymentGrid, PaymentMethodCard } from "@/components/cart/BranchPayments";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
-import { translateServerError } from "@/lib/i18n";
+import { getDictionary, translateServerError } from "@/lib/i18n";
+import { formatPrice } from "@/lib/currency";
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
 interface ServerOrder {
@@ -115,7 +118,8 @@ export function CartDrawer() {
   const [deliveryZoneId, setDeliveryZoneId] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
 
-  // Heure de retrait : AUCUNE présélection
+  // Heure de retrait : AUCUNE présélection. Valeur = numéro du choix (0, 1, 2…) : le texte est
+  // affiché dans la langue du visiteur et envoyé au restaurant dans la sienne.
   const [pickupTime, setPickupTime] = useState("");
   const [instructions, setInstructions] = useState("");
 
@@ -132,7 +136,12 @@ export function CartDrawer() {
   const [serverOrder, setServerOrder] = useState<ServerOrder | null>(null);
   const { settings: siteSettings } = useSiteSettings();
   const { t, price, language } = useI18n();
-  const w = t.whatsapp;
+  // Message WhatsApp envoyé au restaurant : toujours dans la langue par défaut du restaurant,
+  // quelle que soit la langue choisie par le visiteur.
+  const restaurantT = getDictionary(siteSettings.language);
+  const w = restaurantT.whatsapp;
+  const wPrice = (amount: number) => formatPrice(amount, siteSettings.currency, siteSettings.language);
+  const restaurantPickupTime = pickupTime === "" ? "" : restaurantT.cart.pickupOptions[Number(pickupTime)] ?? "";
   const { branches, zones, freeDeliveryEnabled } = useDelivery();
 
   // Branche de la commande (celle du premier article ; un panier ne contient qu'une seule branche).
@@ -152,6 +161,16 @@ export function CartDrawer() {
     new Set(items.map((it) => normalizeBranchSlug(it.branch?.id || it.branch?.name)).filter(Boolean))
   );
   const hasMixedBranches = uniqueBranches.length > 1;
+
+  // Moyens de paiement : dès que le restaurant a configuré ses méthodes (Administration → Paiements),
+  // seules celles de la branche du panier sont proposées ; jamais celles d'une autre branche.
+  const { methods: paymentMethods } = usePayments();
+  const customPayments = usesCustomPayments(paymentMethods);
+  const branchPayments = customPayments ? methodsForBranch(paymentMethods, liveBranch?.id) : [];
+  const selectedCustomPayment = branchPayments.find((m) => m.id === selectedPayment) ?? null;
+  const selectedPaymentLabel = customPayments
+    ? selectedCustomPayment?.name
+    : PAYMENT_METHODS.find((p) => p.id === selectedPayment)?.name;
 
   // Zones proposées : uniquement celles de la branche du panier, si sa livraison est activée
   const availableDeliveryZones = deliverableZones(liveBranch, zones);
@@ -363,11 +382,17 @@ export function CartDrawer() {
     }
     setPaymentError("");
 
-    const paymentObj = PAYMENT_METHODS.find((p) => p.id === selectedPayment);
-    if (!paymentObj) {
+    // Méthode du restaurant (de cette branche uniquement) ou, à défaut, liste historique
+    const legacyPayment = customPayments ? null : PAYMENT_METHODS.find((p) => p.id === selectedPayment);
+    if (customPayments ? !selectedCustomPayment : !legacyPayment) {
       setPaymentError(t.cart.errorPaymentInvalid);
       return;
     }
+    const paymentLine = selectedCustomPayment
+      ? `*${selectedCustomPayment.name}*${
+          selectedCustomPayment.merchantCode ? ` (${w.merchantCode} : ${selectedCustomPayment.merchantCode})` : ""
+        }`
+      : `*${legacyPayment?.name}* (${legacyPayment ? restaurantT.payments[legacyPayment.id] ?? legacyPayment.desc : ""})`;
 
     // Déterminer le numéro WhatsApp officiel de la branche concernée
     const targetPhone = primaryBranch.whatsappPhone;
@@ -401,7 +426,7 @@ export function CartDrawer() {
           p_table_number: orderMode === "sur_place" ? tableNumber.trim() : null,
           p_delivery_zone: orderMode === "livraison" ? selectedZone?.id ?? null : null,
           p_delivery_address: orderMode === "livraison" ? deliveryAddress.trim() : null,
-          p_pickup_time: orderMode === "en_route" ? pickupTime : null,
+          p_pickup_time: orderMode === "en_route" ? restaurantPickupTime : null,
           p_payment_method: selectedPayment,
           p_instructions: instructions.trim() || null,
           p_branch: primaryBranch.id,
@@ -458,14 +483,14 @@ export function CartDrawer() {
         message += `• *${w.deliveryFee} :* ${
           selectedZoneFreeNow && freeStart
             ? w.freeOffer(primaryBranch.name, freeStart, freeEnd)
-            : `${price(0)} ${w.freeShort}`
+            : `${wPrice(0)} ${w.freeShort}`
         }\n`;
       } else {
-        message += `• *${w.deliveryFee} :* ${price(finalDeliveryFee)}\n`;
+        message += `• *${w.deliveryFee} :* ${wPrice(finalDeliveryFee)}\n`;
       }
     } else {
       message += `• *${w.mode} :* ${w.takeaway}\n`;
-      message += `• *${w.pickupTime} :* ${pickupTime}\n`;
+      message += `• *${w.pickupTime} :* ${restaurantPickupTime}\n`;
     }
     message += "\n";
 
@@ -491,7 +516,7 @@ export function CartDrawer() {
       }
 
       const itemTotal = certified?.itemTotals[index] ?? item.totalPrice;
-      message += `   💰 *${w.itemSubtotal} :* ${price(itemTotal)}\n\n`;
+      message += `   💰 *${w.itemSubtotal} :* ${wPrice(itemTotal)}\n\n`;
     });
 
     // Instructions particulières & allergies
@@ -503,16 +528,16 @@ export function CartDrawer() {
     // Récapitulatif financier & paiement
     message += `💳 *${w.paymentTotal}*\n`;
     message += "───────────────────────────\n";
-    message += `• *${w.productsSubtotal} :* ${price(finalSubtotal)}\n`;
+    message += `• *${w.productsSubtotal} :* ${wPrice(finalSubtotal)}\n`;
     if (orderMode === "livraison") {
       if (finalDeliveryFee === 0) {
-        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${price(0)} ${w.freeShort}\n`;
+        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${wPrice(0)} ${w.freeShort}\n`;
       } else {
-        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${price(finalDeliveryFee)}\n`;
+        message += `• *${w.deliveryFee} (${selectedZone?.name}) :* ${wPrice(finalDeliveryFee)}\n`;
       }
     }
-    message += `• *${w.totalToPay} :* *${price(totalToPay)}*\n`;
-    message += `• *${w.paymentMethod} :* *${paymentObj.name}* (${t.payments[paymentObj.id] ?? paymentObj.desc})\n\n`;
+    message += `• *${w.totalToPay} :* *${wPrice(totalToPay)}*\n`;
+    message += `• *${w.paymentMethod} :* ${paymentLine}\n\n`;
 
     message += "═══════════════════════════\n";
     message += w.thanks;
@@ -1188,8 +1213,8 @@ export function CartDrawer() {
                           }`}
                         >
                           <option value="">{t.cart.selectPickup}</option>
-                          {t.cart.pickupOptions.map((option) => (
-                            <option key={option} value={option}>
+                          {t.cart.pickupOptions.map((option, index) => (
+                            <option key={option} value={String(index)}>
                               {option}
                             </option>
                           ))}
@@ -1273,7 +1298,7 @@ export function CartDrawer() {
                   )}
                   {orderMode === "en_route" && (
                     <p>
-                      <strong>{t.cart.pickupLabel}</strong> {pickupTime}
+                      <strong>{t.cart.pickupLabel}</strong> {pickupTime === "" ? "" : t.cart.pickupOptions[Number(pickupTime)] ?? ""}
                     </p>
                   )}
                   <p>
@@ -1332,15 +1357,15 @@ export function CartDrawer() {
                     <span>{t.cart.paymentMode}</span>
                     <RequiredDot />
                   </label>
-                  {selectedPayment && (
-                    <span className="text-xs font-bold text-primary-600">
-                      {PAYMENT_METHODS.find((p) => p.id === selectedPayment)?.name}
+                  {selectedPaymentLabel && (
+                    <span className="text-xs font-bold text-primary-600 truncate max-w-[50%]">
+                      {selectedPaymentLabel}
                     </span>
                   )}
                 </div>
 
                 <p className="text-[11px] text-muted">
-                  {t.cart.paymentHint}
+                  {customPayments ? t.cart.paymentHintBranch(primaryBranch.name) : t.cart.paymentHint}
                 </p>
 
                 {/* Message d'erreur si l'utilisateur essaie d'envoyer sans choisir un moyen de paiement */}
@@ -1351,7 +1376,29 @@ export function CartDrawer() {
                   </div>
                 )}
 
-                {/* Grille responsive : 2 colonnes de carrés cliquables */}
+                {/* Méthodes configurées pour la branche du panier (aucune autre branche) */}
+                {customPayments && branchPayments.length === 0 && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{t.cart.paymentNoMethods(primaryBranch.name)}</span>
+                  </div>
+                )}
+                {customPayments && branchPayments.length > 0 && (
+                  <>
+                    <BranchPaymentGrid
+                      methods={branchPayments}
+                      selectedId={selectedPayment}
+                      onSelect={(id) => {
+                        setSelectedPayment(id);
+                        setPaymentError("");
+                      }}
+                    />
+                    {selectedCustomPayment && <PaymentMethodCard method={selectedCustomPayment} />}
+                  </>
+                )}
+
+                {/* Liste historique (restaurant sans méthode configurée) : 2 colonnes de carrés cliquables */}
+                {!customPayments && (
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   {PAYMENT_METHODS.map((method) => {
                     const isSelected = selectedPayment === method.id;
@@ -1403,11 +1450,14 @@ export function CartDrawer() {
                     );
                   })}
                 </div>
+                )}
 
                 {/* Note explicative */}
-                <p className="text-[11px] text-muted pt-1">
-                  {t.cart.paymentNote}
-                </p>
+                {!customPayments && (
+                  <p className="text-[11px] text-muted pt-1">
+                    {t.cart.paymentNote}
+                  </p>
+                )}
               </div>
 
               {/* Erreur bloquante anti-mélange de branches sur WhatsApp */}
@@ -1533,7 +1583,7 @@ export function CartDrawer() {
               <button
                 type="button"
                 onClick={() => void handleConfirmAndSendWhatsApp()}
-                disabled={isSubmitting}
+                disabled={isSubmitting || (customPayments && branchPayments.length === 0)}
                 className="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 disabled:cursor-wait text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
               >
                 {isSubmitting ? (

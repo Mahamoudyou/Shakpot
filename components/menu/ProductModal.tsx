@@ -8,6 +8,7 @@ import { useCart } from "@/lib/context/CartContext";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { useDelivery } from "@/lib/context/DeliveryContext";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { variationsForProduct } from "@/lib/productOrder";
 
 interface ProductModalProps {
   product: Product | null;
@@ -48,16 +49,11 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const [isAdded, setIsAdded] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  // Groupes de variations dynamiques correspondant à la catégorie de ce produit
+  // Groupes de variations de la catégorie de ce produit, dans l'ordre choisi pour CE produit
+  // (Administration → Produits → Variantes ; groupes sans rang ensuite, ordre par défaut).
   const productVariations: VariationGroup[] = useMemo(() => {
     if (!product) return [];
-    return variations.filter((v) => {
-      return (
-        !v.categoryIds ||
-        v.categoryIds.length === 0 ||
-        v.categoryIds.includes(product.category_id)
-      );
-    });
+    return variationsForProduct(variations, product);
   }, [variations, product]);
 
   // Bloquer le défilement de la page tant que la fiche est ouverte

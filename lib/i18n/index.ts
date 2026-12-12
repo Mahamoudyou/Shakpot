@@ -3,15 +3,19 @@
 // - Un dictionnaire par langue (fr.ts = référence, en.ts…) ; pour ajouter une langue :
 //   créer xx.ts typé `Dictionary`, l'ajouter à DICTIONARIES et à LANGUAGE_OPTIONS
 //   (lib/siteSettings.ts), puis l'autoriser dans la RPC admin_update_restaurant_settings.
-// - La langue active est celle du restaurant (Paramètres → Général → Langue).
+// - Langue active : celle choisie par le visiteur parmi les langues activées pour les clients
+//   (Paramètres → Général → Langues), sinon la langue par défaut du restaurant.
 // ==============================================================================
 
 import { fr, type Dictionary } from "./fr";
 import { en } from "./en";
+import { am } from "./am";
+import { om } from "./om";
+import { so } from "./so";
 
 export type { Dictionary };
 
-const DICTIONARIES: Record<string, Dictionary> = { fr, en };
+const DICTIONARIES: Record<string, Dictionary> = { fr, en, am, om, so };
 
 export function getDictionary(language: string | null | undefined): Dictionary {
   return DICTIONARIES[language ?? "fr"] ?? fr;
@@ -42,6 +46,7 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Le numéro de table est obligatoire/, () => "A table number is required for dine-in orders."],
   [/^L'heure de retrait est obligatoire/, () => "A pickup time is required for takeaway orders."],
   [/^Moyen de paiement « (.+) » non reconnu/, (m) => `Payment method “${m[1]}” is not recognized or not supported.`],
+  [/^Ce moyen de paiement n'est pas proposé par la branche choisie/, () => "This payment method is not offered by the selected branch."],
   [/^La branche « (.+) » est inconnue ou fermée/, (m) => `The branch “${m[1]}” is unknown or closed.`],
   [/^L'adresse de livraison est obligatoire/, () => "A delivery address is required."],
   [/^La zone de livraison est obligatoire/, () => "A delivery area is required."],
@@ -58,11 +63,21 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Option dupliquée détectée dans l'article « (.+) »/, (m) => `Duplicate option detected in the item “${m[1]}”.`],
 ];
 
-export function translateServerError(message: string, language: string): string {
-  if (language !== "en") return message;
+function toEnglish(message: string): string | null {
   for (const [pattern, translate] of SERVER_ERRORS_EN) {
     const match = message.match(pattern);
     if (match) return translate(match);
   }
-  return message;
+  return null;
+}
+
+/**
+ * Français : message d'origine. Anglais : traduction complète. Amharique / oromo / somali :
+ * phrase d'introduction dans la langue du visiteur + détail en anglais (noms de plats conservés).
+ */
+export function translateServerError(message: string, language: string): string {
+  if (language === "fr" || !DICTIONARIES[language]) return message;
+  const english = toEnglish(message) ?? message;
+  if (language === "en") return english;
+  return `${DICTIONARIES[language].cart.orderRefused} ${english}`;
 }

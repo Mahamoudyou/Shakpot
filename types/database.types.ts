@@ -71,6 +71,7 @@ export interface Database {
           twitter_card: string | null
           google_site_verification: string | null
           home_delivery: Json | null
+          language_scopes: Json | null
         }
         Insert: {
           id?: string
@@ -290,6 +291,7 @@ export interface Database {
           is_available: boolean
           is_promotion: boolean
           display_order: number | null
+          variation_order: Json | null
           created_at: string
           updated_at: string
         }
@@ -419,6 +421,7 @@ export interface Database {
           subtotal: number
           total: number
           payment_method: string | null
+          payment_method_id: string | null
           instructions: string | null
           status: OrderStatus
           guest_token: string
@@ -517,6 +520,54 @@ export interface Database {
           },
         ]
       }
+      payment_methods: {
+        Row: {
+          id: string
+          restaurant_id: string
+          branch_slug: string
+          method_type: string
+          name: string
+          merchant_code: string | null
+          qr_code_url: string | null
+          logo_url: string | null
+          instructions: string | null
+          is_active: boolean
+          sort_order: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          restaurant_id: string
+          branch_slug: string
+          method_type?: string
+          name: string
+          merchant_code?: string | null
+          qr_code_url?: string | null
+          logo_url?: string | null
+          instructions?: string | null
+          is_active?: boolean
+          sort_order?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          restaurant_id?: string
+          branch_slug?: string
+          method_type?: string
+          name?: string
+          merchant_code?: string | null
+          qr_code_url?: string | null
+          logo_url?: string | null
+          instructions?: string | null
+          is_active?: boolean
+          sort_order?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -611,6 +662,7 @@ export interface Database {
           p_is_available?: boolean
           p_is_promotion?: boolean
           p_display_order?: number | null
+          p_variation_order?: Json | null
         }
         Returns: Json
       }
@@ -714,6 +766,20 @@ export interface Database {
         Args: {
           p_restaurant_id: string
           p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_save_payment_method: {
+        Args: {
+          p_restaurant_id: string
+          p_method_id: string | null
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_delete_payment_method: {
+        Args: {
+          p_method_id: string
         }
         Returns: Json
       }

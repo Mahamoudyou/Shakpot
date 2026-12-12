@@ -19,6 +19,8 @@ export type Product = {
   is_promotion: boolean;
   /** Ordre d'affichage manuel (1 = premier). null / absent = après les produits numérotés. */
   display_order?: number | null;
+  /** Rang des groupes de variantes sur la fiche de CE produit : { idGroupe: 1, … } (V5.11). */
+  variation_order?: Record<string, number> | null;
 };
 
 export interface OptionItem {

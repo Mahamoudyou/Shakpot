@@ -1,7 +1,13 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.10 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.11 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
 --
+-- V5.11 :
+--   * Administration → Paiements : table payment_methods (une branche par méthode, QR code, code marchand,
+--     logo, consigne), RPC admin_save_payment_method / admin_delete_payment_method ; create_order_with_items
+--     n'accepte que les méthodes de la branche de la commande (orders.payment_method_id)
+--   * Ordre des variantes propre à chaque produit (products.variation_order, p_variation_order)
+--   * Langues : amharique, oromo, somali + périmètre client / admin (restaurants.language_scopes)
 -- V5.10 :
 --   * Produits : ordre d'affichage manuel (products.display_order, 1 = premier ; NULL = après les produits
 --     numérotés) ; RPC admin_upsert_product : nouveau paramètre p_display_order
@@ -133,6 +139,9 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS google_site_verification
 -- V5.10 : Paramètres → Livraison → bloc « Livraison » de la page d'accueil (textes, image, numéros
 -- d'appel, contacts WhatsApp, boutons). NULL = jamais configuré : contenu d'origine + téléphone principal.
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS home_delivery JSONB;
+-- V5.11 : langues activées et leur périmètre : {"fr":"both","en":"client","am":"admin"}
+-- (client = site public, admin = administration, both = les deux). NULL = langue par défaut seule.
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS language_scopes JSONB;
 
 -- Insertion idempotente du restaurant principal.
 -- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
@@ -635,6 +644,8 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_promotion BOOLEAN DEFAUL
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
 -- V5.10 : ordre d'affichage manuel (1 = premier). NULL = après les produits numérotés, par date de création.
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS display_order INTEGER;
+-- V5.11 : ordre d'affichage des variantes propre à chaque produit : {"<id du groupe>": 1, …}
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS variation_order JSONB;
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -816,6 +827,37 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_fee INTEGER DEFAULT 
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS branch_slug TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS branch_name TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
+-- V5.11 : méthode de paiement configurée (Administration → Paiements) choisie par le client.
+-- Pas de clé étrangère : l'historique de la commande est conservé même si la méthode est supprimée.
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_method_id UUID;
+
+-- ==============================================================================
+-- 8 ter. V5.11 : MÉTHODES DE PAIEMENT PAR BRANCHE (Administration → Paiements)
+-- Chaque méthode appartient à UNE branche d'UN restaurant (clé étrangère composite) :
+-- le client ne voit et ne peut utiliser que les méthodes de la branche qui prépare sa commande.
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.payment_methods (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  restaurant_id UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  branch_slug TEXT NOT NULL,
+  method_type TEXT NOT NULL DEFAULT 'other',
+  name TEXT NOT NULL,
+  merchant_code TEXT,
+  qr_code_url TEXT,
+  logo_url TEXT,
+  instructions TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  CONSTRAINT payment_methods_branch_fk FOREIGN KEY (restaurant_id, branch_slug)
+    REFERENCES public.branches(restaurant_id, slug) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT payment_methods_type_check CHECK (
+    method_type IN ('cash_on_delivery', 'cinetpay', 'paytech', 'stripe', 'wave', 'money_fusion', 'other')
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_methods_branch ON public.payment_methods (restaurant_id, branch_slug);
 
 CREATE INDEX IF NOT EXISTS idx_orders_restaurant_created ON public.orders (restaurant_id, created_at DESC);
 
@@ -1084,6 +1126,9 @@ DECLARE
   v_srv_takeaway BOOLEAN;
   v_closed_reason TEXT;
   v_branch_delivery BOOLEAN := false;
+  v_has_custom_payments BOOLEAN := false;
+  v_payment_method_id UUID := NULL;
+  v_payment_branch TEXT := NULL;
 BEGIN
   -- 1. Validation de l'activité du restaurant (+ limites de commande configurées dans l'admin)
   SELECT is_active, order_limit_max, order_limit_period_hours,
@@ -1165,10 +1210,18 @@ BEGIN
     RAISE EXCEPTION 'L''heure de retrait est obligatoire pour les commandes à emporter.';
   END IF;
 
-  -- 4. Validation des moyens de paiement autorisés
-  v_clean_payment := lower(trim(coalesce(p_payment_method, 'waafi')));
-  IF v_clean_payment NOT IN ('waafi', 'dmoney', 'exipay', 'sabapay', 'kakpay', 'cacpay', 'cash', 'especes') THEN
-    RAISE EXCEPTION 'Moyen de paiement « % » non reconnu ou non supporté.', p_payment_method;
+  -- 4. Validation des moyens de paiement autorisés.
+  -- V5.11 : dès que le restaurant a configuré au moins une méthode (Administration → Paiements),
+  -- seules ses méthodes sont acceptées, et uniquement pour leur branche (vérifié après l'étape 4 bis).
+  -- Sinon, liste historique des moyens de paiement locaux.
+  v_has_custom_payments := EXISTS (
+    SELECT 1 FROM public.payment_methods WHERE restaurant_id = p_restaurant_id AND is_active = true
+  );
+  IF NOT v_has_custom_payments THEN
+    v_clean_payment := lower(trim(coalesce(p_payment_method, 'waafi')));
+    IF v_clean_payment NOT IN ('waafi', 'dmoney', 'exipay', 'sabapay', 'kakpay', 'cacpay', 'cash', 'especes') THEN
+      RAISE EXCEPTION 'Moyen de paiement « % » non reconnu ou non supporté.', p_payment_method;
+    END IF;
   END IF;
 
   -- 4 bis. Validation de la branche (point de vente) qui prépare la commande
@@ -1181,6 +1234,22 @@ BEGIN
 
     IF v_branch_slug IS NULL THEN
       RAISE EXCEPTION 'La branche « % » est inconnue ou fermée.', p_branch;
+    END IF;
+  END IF;
+
+  -- 4 ter. V5.11 : la méthode de paiement doit appartenir à la branche de la commande
+  IF v_has_custom_payments THEN
+    IF coalesce(p_payment_method, '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+      RAISE EXCEPTION 'Moyen de paiement « % » non reconnu ou non supporté.', coalesce(p_payment_method, '');
+    END IF;
+    SELECT id, name, branch_slug INTO v_payment_method_id, v_clean_payment, v_payment_branch
+    FROM public.payment_methods
+    WHERE id = p_payment_method::UUID AND restaurant_id = p_restaurant_id AND is_active = true;
+    IF v_payment_method_id IS NULL THEN
+      RAISE EXCEPTION 'Moyen de paiement « % » non reconnu ou non supporté.', p_payment_method;
+    END IF;
+    IF v_branch_slug IS NULL OR v_payment_branch <> v_branch_slug THEN
+      RAISE EXCEPTION 'Ce moyen de paiement n''est pas proposé par la branche choisie.';
     END IF;
   END IF;
 
@@ -1457,6 +1526,7 @@ BEGIN
     subtotal,
     total,
     payment_method,
+    payment_method_id,
     instructions,
     status,
     guest_token,
@@ -1476,6 +1546,7 @@ BEGIN
     v_subtotal,
     v_total,
     v_clean_payment,
+    v_payment_method_id,
     trim(p_instructions),
     'en_attente',
     v_guest_token,
@@ -1990,6 +2061,8 @@ GRANT EXECUTE ON FUNCTION public.admin_toggle_product_availability TO authentica
 -- V5.10 : nouveau paramètre p_display_order. L'ancienne signature (11 paramètres) est supprimée
 -- pour éviter toute ambiguïté d'appel ; les appels sans p_display_order restent valides (DEFAULT NULL).
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN);
+-- V5.11 : nouveau paramètre p_variation_order (ordre des variantes propre au produit).
+DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER);
 
 CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_product_id UUID,
@@ -2003,7 +2076,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_image_url TEXT DEFAULT NULL,
   p_is_available BOOLEAN DEFAULT true,
   p_is_promotion BOOLEAN DEFAULT false,
-  p_display_order INTEGER DEFAULT NULL
+  p_display_order INTEGER DEFAULT NULL,
+  p_variation_order JSONB DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2013,6 +2087,8 @@ AS $$
 DECLARE
   v_existing_restaurant UUID;
   v_slug TEXT;
+  v_vo_key TEXT;
+  v_vo_value JSONB;
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
     RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
@@ -2039,6 +2115,25 @@ BEGIN
     RAISE EXCEPTION 'Ordre d''affichage invalide : indiquez un nombre entre 1 et 9999 (ou laissez vide).';
   END IF;
 
+  -- V5.11 : ordre des variantes {"<id du groupe>": rang 1..999}, groupes du même restaurant uniquement.
+  -- NULL = ordre actuel conservé (appel sans ce paramètre) ; {} = ordre par défaut.
+  IF p_variation_order IS NOT NULL THEN
+    IF jsonb_typeof(p_variation_order) <> 'object' THEN
+      RAISE EXCEPTION 'Ordre des variantes invalide.';
+    END IF;
+    FOR v_vo_key, v_vo_value IN SELECT key, value FROM jsonb_each(p_variation_order)
+    LOOP
+      IF v_vo_key !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         OR NOT EXISTS (SELECT 1 FROM public.variation_groups WHERE id = v_vo_key::UUID AND restaurant_id = p_restaurant_id) THEN
+        RAISE EXCEPTION 'Ordre des variantes invalide : variante inconnue pour ce restaurant.';
+      END IF;
+      IF jsonb_typeof(v_vo_value) <> 'number' OR v_vo_value::TEXT !~ '^[0-9]{1,3}$'
+         OR (v_vo_value::TEXT)::INTEGER < 1 THEN
+        RAISE EXCEPTION 'Ordre des variantes invalide : indiquez des nombres entiers de 1 à 999.';
+      END IF;
+    END LOOP;
+  END IF;
+
   -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
   v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
   IF EXISTS (
@@ -2050,11 +2145,11 @@ BEGIN
 
   INSERT INTO public.products (
     id, restaurant_id, category_id, name, slug, description,
-    price, promotion_price, image_url, is_available, is_promotion, display_order, updated_at
+    price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, updated_at
   ) VALUES (
     p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
     p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
-    p_display_order, timezone('utc'::text, now())
+    p_display_order, p_variation_order, timezone('utc'::text, now())
   )
   ON CONFLICT (id) DO UPDATE SET
     category_id = EXCLUDED.category_id,
@@ -2067,6 +2162,7 @@ BEGIN
     is_available = EXCLUDED.is_available,
     is_promotion = EXCLUDED.is_promotion,
     display_order = EXCLUDED.display_order,
+    variation_order = CASE WHEN p_variation_order IS NULL THEN public.products.variation_order ELSE EXCLUDED.variation_order END,
     updated_at = timezone('utc'::text, now());
 
   RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);
@@ -2387,6 +2483,9 @@ DECLARE
   v_value TEXT;
   v_link_id TEXT;
   v_socials JSONB := '[]'::JSONB;
+  v_scopes JSONB;
+  v_scope_key TEXT;
+  v_scope_value TEXT;
   v_row public.restaurants%ROWTYPE;
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
@@ -2436,8 +2535,32 @@ BEGIN
   END IF;
 
   v_language := lower(trim(coalesce(p_settings ->> 'language', 'fr')));
-  IF v_language NOT IN ('fr', 'en') THEN
+  IF v_language NOT IN ('fr', 'en', 'am', 'om', 'so') THEN
     RAISE EXCEPTION 'Langue non prise en charge : %', v_language;
+  END IF;
+
+  -- V5.11 : langues activées et périmètre (client / admin / both). La langue par défaut
+  -- doit être proposée aux clients, et au moins une langue doit servir à l'administration.
+  IF p_settings ? 'language_scopes' THEN
+    v_scopes := p_settings -> 'language_scopes';
+    IF jsonb_typeof(v_scopes) <> 'object' THEN
+      RAISE EXCEPTION 'Format des langues invalide.';
+    END IF;
+    FOR v_scope_key, v_scope_value IN SELECT key, value FROM jsonb_each_text(v_scopes)
+    LOOP
+      IF v_scope_key NOT IN ('fr', 'en', 'am', 'om', 'so') THEN
+        RAISE EXCEPTION 'Langue non prise en charge : %', v_scope_key;
+      END IF;
+      IF v_scope_value NOT IN ('client', 'admin', 'both') THEN
+        RAISE EXCEPTION 'Périmètre de langue invalide : %', v_scope_value;
+      END IF;
+    END LOOP;
+    IF coalesce(v_scopes ->> v_language, '') NOT IN ('client', 'both') THEN
+      RAISE EXCEPTION 'La langue par défaut doit être proposée aux clients.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM jsonb_each_text(v_scopes) WHERE value IN ('admin', 'both')) THEN
+      RAISE EXCEPTION 'Choisissez au moins une langue pour l''administration.';
+    END IF;
   END IF;
 
   -- Téléphone : format international « +25377123456 » (facultatif) + pays cohérent avec l'indicatif
@@ -2525,6 +2648,7 @@ BEGIN
       cover_url = v_cover,
       currency = v_currency,
       language = v_language,
+      language_scopes = CASE WHEN p_settings ? 'language_scopes' THEN v_scopes ELSE language_scopes END,
       phone = nullif(v_phone, ''),
       phone_country = v_phone_country,
       order_limit_max = v_limit_max,
@@ -3317,6 +3441,173 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_update_home_delivery FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_update_home_delivery TO authenticated, service_role;
 
+-- ------------------------------------------------------------------------------
+-- V5.11 : Administration → Paiements. Méthodes de paiement PAR BRANCHE.
+-- Lecture publique des méthodes actives (affichées au client pour SA branche uniquement) ;
+-- écriture réservée aux owners / admins du restaurant, via les RPC ci-dessous.
+-- ------------------------------------------------------------------------------
+ALTER TABLE public.payment_methods ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public payment_methods read" ON public.payment_methods;
+CREATE POLICY "Public payment_methods read" ON public.payment_methods
+  FOR SELECT USING (
+    (is_active = true AND EXISTS (
+      SELECT 1 FROM public.restaurants r WHERE r.id = restaurant_id AND r.is_active = true
+    ))
+    OR public.is_restaurant_member(restaurant_id)
+  );
+
+DROP POLICY IF EXISTS "Admins manage payment_methods" ON public.payment_methods;
+CREATE POLICY "Admins manage payment_methods" ON public.payment_methods
+  FOR ALL USING (public.is_restaurant_admin(restaurant_id))
+  WITH CHECK (public.is_restaurant_admin(restaurant_id));
+
+CREATE OR REPLACE FUNCTION public.admin_save_payment_method(
+  p_restaurant_id UUID,
+  p_method_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_branch TEXT;
+  v_type TEXT;
+  v_name TEXT;
+  v_code TEXT;
+  v_qr TEXT;
+  v_logo TEXT;
+  v_instructions TEXT;
+  v_active BOOLEAN;
+  v_existing UUID;
+  v_count INTEGER;
+  v_row public.payment_methods%ROWTYPE;
+  v_image_rule CONSTANT TEXT := '^(https://|/)[^\s"<>]+\.(png|jpe?g|webp|gif|avif|svg)(\?[^\s"<>]*)?$';
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  -- Modification : la méthode doit appartenir à ce restaurant
+  IF p_method_id IS NOT NULL THEN
+    SELECT restaurant_id INTO v_existing FROM public.payment_methods WHERE id = p_method_id;
+    IF v_existing IS NOT NULL AND v_existing <> p_restaurant_id THEN
+      RAISE EXCEPTION 'Accès refusé : cette méthode appartient à un autre restaurant.' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  -- Branche (obligatoire, du même restaurant)
+  v_branch := lower(trim(coalesce(p_settings ->> 'branch_slug', '')));
+  IF v_branch = '' THEN
+    RAISE EXCEPTION 'Choisissez la branche de cette méthode de paiement.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_branch) THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+
+  v_type := lower(trim(coalesce(p_settings ->> 'method_type', 'other')));
+  IF v_type NOT IN ('cash_on_delivery', 'cinetpay', 'paytech', 'stripe', 'wave', 'money_fusion', 'other') THEN
+    RAISE EXCEPTION 'Type de méthode de paiement non pris en charge.';
+  END IF;
+
+  v_name := regexp_replace(trim(coalesce(p_settings ->> 'name', '')), '\s+', ' ', 'g');
+  IF v_name = '' THEN
+    RAISE EXCEPTION 'Le nom de la méthode est obligatoire.';
+  END IF;
+  IF length(v_name) > 60 THEN
+    RAISE EXCEPTION 'Le nom de la méthode est trop long (60 caractères maximum).';
+  END IF;
+
+  -- Code marchand : lettres, chiffres et * # + - . / _ espace (40 caractères maximum)
+  v_code := nullif(regexp_replace(trim(coalesce(p_settings ->> 'merchant_code', '')), '\s+', ' ', 'g'), '');
+  IF v_code IS NOT NULL AND (length(v_code) > 40 OR v_code !~ '^[A-Za-z0-9*#+._/-]([A-Za-z0-9 *#+._/-]*[A-Za-z0-9*#+._/-])?$') THEN
+    RAISE EXCEPTION 'Code marchand invalide : utilisez uniquement des lettres, des chiffres et * # + - . / _ (40 caractères maximum).';
+  END IF;
+
+  v_qr := nullif(trim(coalesce(p_settings ->> 'qr_code_url', '')), '');
+  IF v_qr IS NOT NULL AND (length(v_qr) > 1000 OR v_qr !~* v_image_rule) THEN
+    RAISE EXCEPTION 'Image du QR code invalide.';
+  END IF;
+
+  v_logo := nullif(trim(coalesce(p_settings ->> 'logo_url', '')), '');
+  IF v_logo IS NOT NULL AND (length(v_logo) > 1000 OR v_logo !~* v_image_rule) THEN
+    RAISE EXCEPTION 'Image du logo invalide.';
+  END IF;
+
+  v_instructions := nullif(trim(coalesce(p_settings ->> 'instructions', '')), '');
+  IF v_instructions IS NOT NULL AND length(v_instructions) > 500 THEN
+    RAISE EXCEPTION 'La consigne est trop longue (500 caractères maximum).';
+  END IF;
+
+  -- Paiement électronique : le client doit pouvoir payer (code marchand ou QR code)
+  IF v_type <> 'cash_on_delivery' AND v_code IS NULL AND v_qr IS NULL THEN
+    RAISE EXCEPTION 'Indiquez le code marchand ou le QR code de paiement.';
+  END IF;
+
+  v_active := coalesce((p_settings ->> 'is_active')::BOOLEAN, true);
+
+  SELECT count(*) INTO v_count FROM public.payment_methods
+  WHERE restaurant_id = p_restaurant_id AND branch_slug = v_branch AND id IS DISTINCT FROM p_method_id;
+  IF v_count >= 20 THEN
+    RAISE EXCEPTION 'Maximum 20 méthodes de paiement par branche.';
+  END IF;
+
+  INSERT INTO public.payment_methods (
+    id, restaurant_id, branch_slug, method_type, name, merchant_code, qr_code_url, logo_url,
+    instructions, is_active, sort_order, updated_at
+  ) VALUES (
+    coalesce(p_method_id, gen_random_uuid()), p_restaurant_id, v_branch, v_type, v_name, v_code, v_qr, v_logo,
+    v_instructions, v_active, v_count, timezone('utc'::text, now())
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    branch_slug = EXCLUDED.branch_slug,
+    method_type = EXCLUDED.method_type,
+    name = EXCLUDED.name,
+    merchant_code = EXCLUDED.merchant_code,
+    qr_code_url = EXCLUDED.qr_code_url,
+    logo_url = EXCLUDED.logo_url,
+    instructions = EXCLUDED.instructions,
+    is_active = EXCLUDED.is_active,
+    updated_at = EXCLUDED.updated_at
+  RETURNING * INTO v_row;
+
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_save_payment_method FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_save_payment_method TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_payment_method(p_method_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant UUID;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM public.payment_methods WHERE id = p_method_id;
+  IF v_restaurant IS NULL THEN
+    RAISE EXCEPTION 'Méthode de paiement introuvable.';
+  END IF;
+  IF NOT public.is_restaurant_admin(v_restaurant) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM public.payment_methods WHERE id = p_method_id;
+  RETURN jsonb_build_object('success', true, 'id', p_method_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_payment_method FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_delete_payment_method TO authenticated, service_role;
+
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)
 -- ==============================================================================
@@ -3325,7 +3616,7 @@ DECLARE
   t TEXT;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders', 'branches', 'delivery_zones'] LOOP
+    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders', 'branches', 'delivery_zones', 'payment_methods'] LOOP
       IF NOT EXISTS (
         SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t

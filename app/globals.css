@@ -10,6 +10,8 @@
    Avec la palette d'origine (#e11d48 / #eab308), les nuances exactes d'origine sont injectées
    via --brand-primary-N / --brand-secondary-N / --brand-accent-N (voir SiteSettingsContext). */
 @theme {
+  /* V5.11 : police système + police éthiopienne (amharique) en secours pour les caractères ge'ez */
+  --font-sans: ui-sans-serif, system-ui, sans-serif, var(--font-ethiopic), "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --color-primary-50: var(--brand-primary-50, color-mix(in oklab, var(--brand-primary) 7%, white));
   --color-primary-100: var(--brand-primary-100, color-mix(in oklab, var(--brand-primary) 13%, white));
   --color-primary-200: var(--brand-primary-200, color-mix(in oklab, var(--brand-primary) 25%, white));

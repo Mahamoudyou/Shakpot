@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Noto_Sans_Ethiopic } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
 import { CartProvider } from "@/lib/context/CartContext";
 import { RestaurantProvider } from "@/lib/context/RestaurantContext";
 import { SiteSettingsProvider } from "@/lib/context/SiteSettingsContext";
 import { DeliveryProvider } from "@/lib/context/DeliveryContext";
+import { PaymentProvider } from "@/lib/context/PaymentContext";
 import { AppShell } from "@/components/layout/AppShell";
+import { LanguageGate } from "@/components/layout/LanguageGate";
 import { fetchSiteSettings } from "@/lib/siteSettings.server";
 import { fetchDeliveryData } from "@/lib/delivery.server";
 import {
@@ -18,9 +20,21 @@ import {
 } from "@/lib/siteSettings";
 import { appIconPath } from "@/lib/seo";
 
+/** Locale Open Graph de la langue par défaut du site. */
+const OG_LOCALES: Record<string, string> = { fr: "fr_FR", en: "en_US", am: "am_ET", om: "om_ET", so: "so_SO" };
+
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
+});
+
+// Caractères amhariques (ge'ez) : police chargée seulement si la page en contient (non préchargée).
+const ethiopic = Noto_Sans_Ethiopic({
+  variable: "--font-ethiopic",
+  subsets: ["ethiopic"],
+  weight: ["400", "600", "700", "900"],
+  display: "swap",
+  preload: false,
 });
 
 /**
@@ -49,7 +63,7 @@ export async function generateMetadata(): Promise<Metadata> {
       description,
       images,
       siteName: settings.name,
-      locale: settings.language === "en" ? "en_US" : "fr_FR",
+      locale: OG_LOCALES[settings.language] ?? "fr_FR",
     },
     twitter: { card: settings.twitterCard, title, description, images, site: handle, creator: handle },
     icons: {
@@ -70,7 +84,7 @@ export default async function RootLayout({
 
   return (
     <html lang={settings?.language ?? DEFAULT_SITE_SETTINGS.language} className="scroll-smooth" suppressHydrationWarning>
-      <body className={`${inter.variable} min-h-screen flex flex-col`}>
+      <body className={`${inter.variable} ${ethiopic.variable} min-h-screen flex flex-col`}>
         <ThemeProvider
           attribute="class"
           defaultTheme={settings?.displayMode ?? DEFAULT_SITE_SETTINGS.displayMode}
@@ -80,9 +94,12 @@ export default async function RootLayout({
           <SiteSettingsProvider initialSettings={settings}>
             <DeliveryProvider initialData={delivery}>
               <RestaurantProvider>
-                <CartProvider>
-                  <AppShell>{children}</AppShell>
-                </CartProvider>
+                <PaymentProvider>
+                  <CartProvider>
+                    <AppShell>{children}</AppShell>
+                    <LanguageGate />
+                  </CartProvider>
+                </PaymentProvider>
               </RestaurantProvider>
             </DeliveryProvider>
           </SiteSettingsProvider>

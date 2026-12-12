@@ -47,6 +47,8 @@ export interface SiteSettings {
   coverUrl: string | null;
   currency: string;
   language: string;
+  /** Langues activées et leur portée (Paramètres → Général → Langues). */
+  languageScopes: LanguageScopes;
   /** Format international compact : « +25377377502 » (vide si non renseigné). */
   phone: string;
   /** Pays du téléphone (code ISO, ex. « DJ ») : indispensable pour distinguer US / CA (+1). */
@@ -144,13 +146,70 @@ function pick<T extends string>(list: readonly T[], value: string | null | undef
   return list.includes(value as T) ? (value as T) : fallback;
 }
 
-/** Langues prises en charge par le site (interface client traduite : voir lib/i18n). */
+/**
+ * Langues prises en charge par le site (interface client traduite : voir lib/i18n).
+ * label = nom affiché au visiteur (dans sa langue) ; frLabel = nom dans l'administration.
+ */
 export const LANGUAGE_OPTIONS = [
-  { value: "fr", label: "Français", code: "FR" },
-  { value: "en", label: "English", code: "EN" },
+  { value: "fr", label: "Français", frLabel: "Français", code: "FR" },
+  { value: "en", label: "English", frLabel: "Anglais", code: "EN" },
+  { value: "am", label: "አማርኛ", frLabel: "Amharique", code: "AM" },
+  { value: "om", label: "Oromo", frLabel: "Oromo", code: "OM" },
+  { value: "so", label: "Soomaali", frLabel: "Somali", code: "SO" },
 ] as const;
 
 export type SiteLanguage = (typeof LANGUAGE_OPTIONS)[number]["value"];
+
+/** Portée d'une langue : site client, administration, ou les deux. Absente = langue désactivée. */
+export const LANGUAGE_SCOPES = ["client", "admin", "both"] as const;
+export type LanguageScope = (typeof LANGUAGE_SCOPES)[number];
+export type LanguageScopes = Partial<Record<SiteLanguage, LanguageScope>>;
+
+export function isSiteLanguage(value: unknown): value is SiteLanguage {
+  return LANGUAGE_OPTIONS.some((l) => l.value === value);
+}
+
+/** Portées par défaut (jamais configurées) : langue du restaurant pour les clients, français pour l'admin. */
+export function defaultLanguageScopes(language: string): LanguageScopes {
+  if (!isSiteLanguage(language) || language === "fr") return { fr: "both" };
+  return { [language]: "client", fr: "admin" };
+}
+
+/** Lecture tolérante de restaurants.language_scopes (valeurs inconnues ignorées). */
+export function parseLanguageScopes(raw: unknown, language: string): LanguageScopes {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaultLanguageScopes(language);
+  const out: LanguageScopes = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (isSiteLanguage(key) && LANGUAGE_SCOPES.includes(value as LanguageScope)) out[key] = value as LanguageScope;
+  }
+  if (Object.keys(out).length === 0) return defaultLanguageScopes(language);
+  // La langue par défaut est toujours proposée aux clients
+  if (isSiteLanguage(language)) {
+    const current = out[language];
+    if (!current) out[language] = "client";
+    else if (current === "admin") out[language] = "both";
+  }
+  return out;
+}
+
+/** Langues proposées aux visiteurs (ordre de LANGUAGE_OPTIONS ; la langue par défaut toujours incluse). */
+export function clientLanguages(s: Pick<SiteSettings, "language" | "languageScopes">): SiteLanguage[] {
+  return LANGUAGE_OPTIONS.map((l) => l.value).filter(
+    (code) => code === s.language || s.languageScopes[code] === "client" || s.languageScopes[code] === "both"
+  );
+}
+
+/** Contrôles identiques à la RPC admin_update_restaurant_settings. Renvoie un message d'erreur ou null. */
+export function validateLanguageScopes(language: string, scopes: LanguageScopes): string | null {
+  const def = isSiteLanguage(language) ? scopes[language] : undefined;
+  if (def !== "client" && def !== "both") {
+    return "La langue par défaut doit être activée pour les clients (« Clients » ou « Les deux »).";
+  }
+  if (!Object.values(scopes).some((v) => v === "admin" || v === "both")) {
+    return "Au moins une langue doit être activée pour l'administration (« Administration » ou « Les deux »).";
+  }
+  return null;
+}
 
 const SOCIAL_IDS = SOCIAL_PLATFORMS.map((p) => p.id) as readonly string[];
 
@@ -167,6 +226,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   coverUrl: null,
   currency: RESTAURANT_INFO.currency,
   language: "fr",
+  languageScopes: { fr: "both" },
   phone: `+${RESTAURANT_INFO.mainPhone}`,
   phoneCountry: DEFAULT_PHONE_COUNTRY,
   orderLimitMax: null,
@@ -207,7 +267,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
 
 /** Colonnes lues pour les paramètres (lecture publique autorisée par la RLS). */
 export const SITE_SETTINGS_COLUMNS =
-  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification, home_delivery";
+  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification, home_delivery, language_scopes";
 
 function parseSocialLinks(raw: Json | null | undefined): SocialLink[] | null {
   if (!Array.isArray(raw)) return null;
@@ -238,7 +298,8 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
     logoUrl: row.logo_url || null,
     coverUrl: row.cover_url || null,
     currency: getCurrency(row.currency || d.currency).value,
-    language: LANGUAGE_OPTIONS.some((l) => l.value === row.language) ? (row.language as string) : d.language,
+    language: isSiteLanguage(row.language) ? row.language : d.language,
+    languageScopes: parseLanguageScopes(row.language_scopes, isSiteLanguage(row.language) ? row.language : d.language),
     phone: row.phone ?? "",
     phoneCountry: row.phone_country || guessCountryFromPhone(row.phone ?? "").iso,
     orderLimitMax: row.order_limit_max ?? null,
@@ -371,6 +432,7 @@ export function settingsToPayload(s: SiteSettings): Json {
     cover_url: s.coverUrl,
     currency: s.currency,
     language: s.language,
+    language_scopes: s.languageScopes,
     phone: s.phone,
     phone_country: s.phoneCountry,
     order_limit_max: s.orderLimitMax,

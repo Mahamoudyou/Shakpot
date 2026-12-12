@@ -36,8 +36,24 @@ export function getCurrency(code: string | null | undefined): CurrencyDefinition
   return CURRENCIES.find((c) => c.value === code) ?? CURRENCIES[0];
 }
 
+/**
+ * Format des nombres : français « 1 500 », sinon « 1,500 » (usage courant en anglais, amharique,
+ * oromo et somali). Identique sur le serveur et dans tous les navigateurs (pas d'écart d'affichage).
+ */
 export function localeFor(language: string): string {
-  return language === "en" ? "en-US" : "fr-FR";
+  return language === "fr" ? "fr-FR" : "en-US";
+}
+
+const DATE_LOCALES: Record<string, string> = { fr: "fr-FR", en: "en-US", am: "am-ET", om: "om-ET", so: "so-DJ" };
+
+/** Langue des dates (noms des mois) ; repli sur l'anglais si le navigateur ne la connaît pas. */
+export function dateLocaleFor(language: string): string {
+  const wanted = DATE_LOCALES[language] ?? "fr-FR";
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf([wanted]).length > 0 ? wanted : "en-US";
+  } catch {
+    return "en-US";
+  }
 }
 
 /**

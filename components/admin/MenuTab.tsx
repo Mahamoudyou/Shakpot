@@ -18,7 +18,14 @@ import {
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { uploadProductImage } from "@/lib/supabase/storage";
-import { DISPLAY_ORDER_MAX, nextDisplayOrder, normalizeDisplayOrder } from "@/lib/productOrder";
+import {
+  DISPLAY_ORDER_MAX,
+  VARIATION_ORDER_MAX,
+  nextDisplayOrder,
+  normalizeDisplayOrder,
+  normalizeVariationRank,
+  variationsForProduct,
+} from "@/lib/productOrder";
 
 interface MenuTabProps {
   categories: Category[];
@@ -60,6 +67,8 @@ export function MenuTab({
   const [description, setDescription] = useState("");
   // Ordre d'affichage (texte libre du champ ; vide = sans numéro)
   const [displayOrder, setDisplayOrder] = useState("");
+  // Rang des groupes de variantes sur la fiche de CE produit (texte des champs ; vide = sans rang)
+  const [variantRanks, setVariantRanks] = useState<Record<string, string>>({});
   const [imageUrl, setImageUrl] = useState("");
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
@@ -82,6 +91,7 @@ export function MenuTab({
     setPromotionPrice(0);
     setDescription("");
     setDisplayOrder("");
+    setVariantRanks({});
     setImageUrl("");
     setSelectedImageFile(null);
     setImagePreviewUrl("");
@@ -101,6 +111,9 @@ export function MenuTab({
     setPromotionPrice(p.promotion_price || 0);
     setDescription(p.description || "");
     setDisplayOrder(p.display_order ? String(p.display_order) : "");
+    setVariantRanks(
+      Object.fromEntries(Object.entries(p.variation_order ?? {}).map(([id, rank]) => [id, String(rank)]))
+    );
     setImageUrl(p.image_url || "");
     setSelectedImageFile(null);
     setImagePreviewUrl(p.image_url || "");
@@ -136,6 +149,20 @@ export function MenuTab({
     onToggleAvailability(product.id);
   };
 
+  // Groupes de variantes applicables à la catégorie choisie (ordre par défaut) et aperçu de l'ordre final
+  const applicableVariations = variations.filter(
+    (v) => !v.categoryIds || v.categoryIds.length === 0 || v.categoryIds.includes(categoryId)
+  );
+  const previewVariationOrder: Record<string, number> = {};
+  for (const [id, raw] of Object.entries(variantRanks)) {
+    const rank = normalizeVariationRank(raw);
+    if (rank !== null) previewVariationOrder[id] = rank;
+  }
+  const orderedVariations = variationsForProduct(variations, {
+    category_id: categoryId,
+    variation_order: previewVariationOrder,
+  });
+
   // Soumission
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -155,6 +182,22 @@ export function MenuTab({
     if (displayOrder.trim() !== "" && finalDisplayOrder === null) {
       setFormError(`L'ordre d'affichage doit être un nombre entier entre 1 et ${DISPLAY_ORDER_MAX} (ou rester vide).`);
       return;
+    }
+
+    // Ordre des variantes : uniquement les groupes applicables à la catégorie choisie
+    const finalVariationOrder: Record<string, number> = {};
+    for (const group of applicableVariations) {
+      const raw = (variantRanks[group.id] ?? "").trim();
+      if (raw === "") continue;
+      const rank = normalizeVariationRank(raw);
+      if (rank === null) {
+        setModalTab("variants");
+        setFormError(
+          `Le rang de la variante « ${group.title} » doit être un nombre entier entre 1 et ${VARIATION_ORDER_MAX} (ou rester vide).`
+        );
+        return;
+      }
+      finalVariationOrder[group.id] = rank;
     }
 
     let finalImageUrl = imageUrl;
@@ -191,6 +234,7 @@ export function MenuTab({
         is_promotion: isPromotion,
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
         display_order: finalDisplayOrder,
+        variation_order: finalVariationOrder,
       });
     } else {
       onAddProduct({
@@ -204,6 +248,7 @@ export function MenuTab({
         is_promotion: isPromotion,
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
         display_order: finalDisplayOrder,
+        variation_order: finalVariationOrder,
       });
     }
 
@@ -737,25 +782,34 @@ export function MenuTab({
                       Les groupes de variantes (Sauces, Tailles, Suppléments, etc.) configurés dans l’onglet{" "}
                       <strong className="text-emerald-600 font-semibold">Variations</strong> et assignés à cette catégorie s’appliqueront automatiquement à ce plat.
                     </p>
+                    <p className="text-xs text-muted leading-relaxed">
+                      <strong className="text-foreground">Ordre sur la fiche du produit :</strong> donnez un rang à
+                      chaque variante (1 = affichée en premier). Cet ordre ne concerne que ce produit. Les variantes
+                      sans rang s’affichent après, dans l’ordre par défaut.
+                    </p>
                   </div>
+
+                  {applicableVariations.length > 1 && (
+                    <p className="text-[11px] text-muted px-1">
+                      <span className="font-bold text-foreground">Aperçu de l’ordre : </span>
+                      {orderedVariations.map((v) => v.title).join(" → ")}
+                    </p>
+                  )}
 
                   {/* Liste des variantes actives pour la catégorie sélectionnée */}
                   <div className="space-y-3">
-                    {variations.filter(
-                      (v) => !v.categoryIds || v.categoryIds.length === 0 || v.categoryIds.includes(categoryId)
-                    ).length > 0 ? (
-                      variations
-                        .filter(
-                          (v) => !v.categoryIds || v.categoryIds.length === 0 || v.categoryIds.includes(categoryId)
-                        )
-                        .map((v) => (
+                    {applicableVariations.length > 0 ? (
+                      applicableVariations.map((v) => {
+                        const rawRank = variantRanks[v.id] ?? "";
+                        const rankInvalid = rawRank.trim() !== "" && normalizeVariationRank(rawRank) === null;
+                        return (
                           <div
                             key={v.id}
                             className="p-3.5 rounded-xl bg-surface border border-border space-y-2"
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-xs uppercase text-foreground flex items-center gap-1.5">
-                                <span>{v.title}</span>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="font-bold text-xs uppercase text-foreground flex items-center gap-1.5 min-w-0">
+                                <span className="truncate">{v.title}</span>
                                 {v.isRequired && (
                                   <span
                                     className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
@@ -763,10 +817,33 @@ export function MenuTab({
                                     aria-label="Requis"
                                   />
                                 )}
+                                {!v.isRequired && (
+                                  <span className="text-[10px] text-muted normal-case font-normal">Facultatif</span>
+                                )}
                               </span>
-                              {!v.isRequired && (
-                                <span className="text-[10px] text-muted">Facultatif</span>
-                              )}
+                              <label className="flex items-center gap-2 shrink-0 text-[11px] font-bold text-muted">
+                                Rang
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  max={VARIATION_ORDER_MAX}
+                                  step={1}
+                                  placeholder="—"
+                                  value={rawRank}
+                                  onChange={(e) => {
+                                    setVariantRanks((prev) => ({ ...prev, [v.id]: e.target.value }));
+                                    setFormError("");
+                                  }}
+                                  aria-label={`Rang d’affichage de la variante ${v.title}`}
+                                  aria-invalid={rankInvalid}
+                                  className={`w-16 px-2 py-1.5 rounded-lg border bg-surface text-foreground text-sm text-center font-bold focus:outline-none focus:ring-2 ${
+                                    rankInvalid
+                                      ? "border-red-500 focus:ring-red-500/30"
+                                      : "border-border focus:ring-emerald-600/40 focus:border-emerald-600"
+                                  }`}
+                                />
+                              </label>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                               {v.options.map((opt) => (
@@ -780,7 +857,8 @@ export function MenuTab({
                               ))}
                             </div>
                           </div>
-                        ))
+                        );
+                      })
                     ) : (
                       <p className="text-xs text-muted text-center py-6">
                         Aucune variation assignée à cette catégorie pour le moment. Vous pouvez en créer dans l’onglet Variations.

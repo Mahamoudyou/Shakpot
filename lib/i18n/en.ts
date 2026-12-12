@@ -257,6 +257,22 @@ export const en: Dictionary = {
     seeSummary: "VIEW SUMMARY",
     saving: "Saving your order…",
     sendWhatsapp: (branch: string) => `Send via WhatsApp (${branch})`,
+
+    paymentHintBranch: (branch: string) => `Payment methods accepted by the ${branch} branch:`,
+    paymentNoMethods: (branch: string) =>
+      `No payment method is available yet for the ${branch} branch. Please contact the restaurant directly.`,
+    merchantCode: "Merchant code",
+    copy: "Copy",
+    copied: "Copied!",
+    copyCode: "Copy the merchant code",
+    copyFailed: "Could not copy: press and hold the code to copy it.",
+    scanQr: "Scan this QR code with your payment app",
+    qrAlt: (name: string) => `${name} payment QR code`,
+    payInstruction:
+      "Copy our merchant code, open your payment app, paste the code and make your payment.",
+    restaurantNote: "Restaurant instructions",
+    payOnDelivery: "You pay when you receive your order.",
+    orderRefused: "Order refused:",
   },
 
   payments: {
@@ -266,6 +282,13 @@ export const en: Dictionary = {
     sabapay: "Saba Islamic Bank",
     kakpay: "Mobile wallet",
     cacpay: "CAC Bank Mobile",
+  },
+
+  language: {
+    choose: "Choose your language",
+    chooseHint: "You can change it at any time.",
+    change: "Change language",
+    label: "Language",
   },
 
   whatsapp: {
@@ -302,6 +325,7 @@ export const en: Dictionary = {
     freeShort: "(FREE)",
     totalToPay: "TOTAL AMOUNT TO PAY",
     paymentMethod: "Chosen payment method",
+    merchantCode: "Merchant code",
     thanks: "Please confirm that my order has been received! 🙏",
   },
 };
