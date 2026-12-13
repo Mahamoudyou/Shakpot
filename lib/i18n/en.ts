@@ -212,6 +212,8 @@ export const en: Dictionary = {
 
     errorMode: "Please choose an order type above",
     noModes: "Online ordering is not available at the moment. Please contact the restaurant directly.",
+    noModesBranch: (branch: string) =>
+      `No service option (delivery, dine in, takeaway) is available for the ${branch} branch. Please choose another branch or contact the restaurant directly.`,
     errorPhoneEmpty: "Please enter your phone number",
     errorPhoneFormat: "The number must have exactly 8 digits and start with 77 (e.g. 77123456)",
     errorTableEmpty: "Please enter your table number",

@@ -30,6 +30,12 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Le restaurant est exceptionnellement fermé/, () => "The restaurant is exceptionally closed: online ordering is suspended until it reopens."],
   [/^Le restaurant est actuellement fermé/, () => "The restaurant is currently closed: online ordering will resume when it reopens."],
   [
+    /^Le mode de commande « (.+) » n'est pas disponible pour la branche (.+?)\.?$/,
+    (m) => `The “${({ Livraison: "Delivery", "Sur place": "Dine in", "À emporter": "Takeaway" } as Record<string, string>)[m[1]] ?? m[1]}” order type is not available for the ${m[2]} branch.`,
+  ],
+  [/^Aucun mode de service n'est disponible pour la branche (.+?)\.?$/, (m) => `No service option is available for the ${m[1]} branch.`],
+  [/^Veuillez choisir la branche qui prépare votre commande/, () => "Please choose the branch that will prepare your order."],
+  [
     /^Le mode de commande « (.+) » n'est pas disponible/,
     (m) => `The “${({ Livraison: "Delivery", "Sur place": "Dine in", "À emporter": "Takeaway" } as Record<string, string>)[m[1]] ?? m[1]}” order type is not available at the moment.`,
   ],

@@ -215,6 +215,8 @@ export const om: Dictionary = {
 
     errorMode: "Maaloo gosa ajajaa armaan olii filadhaa",
     noModes: "Ajajni toora interneetii amma hin jiru. Maaloo mana nyaataa kallattiin quunnamaa.",
+    noModesBranch: (branch: string) =>
+      `Damee ${branch}f filannoon tajaajilaa (geejjiba, achumatti nyaachuu, fudhatanii deemuu) hin jiru. Maaloo damee biraa filadhaa ykn mana nyaataa kallattiin quunnamaa.`,
     errorPhoneEmpty: "Maaloo lakkoofsa bilbila keessanii galchaa",
     errorPhoneFormat: "Lakkoofsi kun lakkoofsota 8 qofa qabaachuu fi 77n jalqabuu qaba (fkn: 77123456)",
     errorTableEmpty: "Maaloo lakkoofsa minjaala keessanii galchaa",

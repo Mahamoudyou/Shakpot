@@ -1,5 +1,5 @@
 -- ==============================================================================
--- SUITE DE TESTS DE SÉCURITÉ & DE VALIDATION : SHAKPOT V5.2
+-- SUITE DE TESTS DE SÉCURITÉ & DE VALIDATION : SHAKPOT V5.2 (mis à jour V5.12 : commandes avec branche)
 -- À exécuter après l'application de supabase.sql pour valider chaque protection.
 -- ==============================================================================
 
@@ -22,6 +22,8 @@ DECLARE
   v_order_result JSONB;
   v_order_id UUID;
   v_guest_token UUID;
+  v_pm UUID; -- méthode de paiement de BALBALA 11 (Administration → Paiements)
+  v_pm_temp BOOLEAN := false;
 BEGIN
   RAISE NOTICE '==================================================';
   RAISE NOTICE 'DÉBUT DES TESTS DE SÉCURITÉ SHAKPOT V5.2';
@@ -82,6 +84,20 @@ BEGIN
   VALUES (v_test_rest2, v_user_owner, 'owner')
   ON CONFLICT (restaurant_id, user_id) DO NOTHING;
 
+  -- V5.12 : si le restaurant utilise ses propres moyens de paiement, les commandes de test utilisent
+  -- une méthode de BALBALA 11 (ou une méthode temporaire, créée et supprimée dans cette même
+  -- transaction : elle n'est jamais visible sur le site).
+  IF EXISTS (SELECT 1 FROM public.payment_methods WHERE restaurant_id = v_test_rest1 AND is_active = true) THEN
+    SELECT id INTO v_pm FROM public.payment_methods
+    WHERE restaurant_id = v_test_rest1 AND branch_slug = 'balbala_11' AND is_active = true LIMIT 1;
+    IF v_pm IS NULL THEN
+      INSERT INTO public.payment_methods (restaurant_id, branch_slug, method_type, name, merchant_code, is_active)
+      VALUES (v_test_rest1, 'balbala_11', 'other', 'TEST VERIFICATION', '000', true)
+      RETURNING id INTO v_pm;
+      v_pm_temp := true;
+    END IF;
+  END IF;
+
   RAISE NOTICE '✅ [SETUP] Environnements et données de test initialisés.';
 
   -- ----------------------------------------------------------------------------
@@ -127,6 +143,8 @@ BEGIN
     p_customer_phone := '+253 77 99 99 99',
     p_mode := 'sur_place',
     p_table_number := 'T12',
+    p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+    p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object(
         'product_id', v_prod1,
@@ -169,6 +187,7 @@ BEGIN
     p_delivery_address := 'Avenue 13, Immeuble 4',
     p_delivery_fee := 0, -- tentative de livraison gratuite frauduleuse
     p_branch := 'balbala_11',
+    p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object('product_id', v_prod1, 'quantity', 1)
     )
@@ -192,6 +211,8 @@ BEGIN
       p_customer_phone := '+253 77 00 00 00',
       p_mode := 'sur_place',
       p_table_number := 'T1',
+      p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+      p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
       p_items := jsonb_build_array(
         jsonb_build_object('product_id', v_prod2, 'quantity', 1)
       )
@@ -225,6 +246,8 @@ BEGIN
       p_customer_phone := '+253 77 00 00 00',
       p_mode := 'sur_place',
       p_table_number := 'T1',
+      p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+      p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
       p_items := '{"invalid": true}'::jsonb
     );
     RAISE EXCEPTION 'ÉCHEC TEST 7 : L''objet JSON au lieu d''un tableau aurait dû être rejeté !';
@@ -264,6 +287,8 @@ BEGIN
     p_customer_phone := '+253 77 55 55 55',
     p_mode := 'sur_place',
     p_table_number := '3',
+    p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+    p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object(
         'product_id', v_prod1,
@@ -288,6 +313,9 @@ BEGIN
   DELETE FROM public.orders
   WHERE restaurant_id = v_test_rest1
     AND customer_phone IN ('+253 77 99 99 99', '+253 77 11 22 33', '+253 77 55 55 55');
+  IF v_pm_temp THEN
+    DELETE FROM public.payment_methods WHERE id = v_pm;
+  END IF;
   DELETE FROM public.variation_options WHERE id IN (v_vo1, v_vo2, v_vo3);
   DELETE FROM public.variation_groups WHERE id IN (v_vg1, v_vg2, v_vg3);
   DELETE FROM public.products WHERE id IN (v_prod1, v_prod2);

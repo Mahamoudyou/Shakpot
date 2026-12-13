@@ -107,6 +107,8 @@ export interface Database {
           display_phone: string | null
           is_active: boolean
           delivery_enabled: boolean
+          service_dine_in: boolean
+          service_takeaway: boolean
           free_delivery_enabled: boolean
           free_delivery_start: number | null
           free_delivery_end: number | null
@@ -121,6 +123,8 @@ export interface Database {
           display_phone?: string | null
           is_active?: boolean
           delivery_enabled?: boolean
+          service_dine_in?: boolean
+          service_takeaway?: boolean
           free_delivery_enabled?: boolean
           free_delivery_start?: number | null
           free_delivery_end?: number | null
@@ -135,6 +139,8 @@ export interface Database {
           display_phone?: string | null
           is_active?: boolean
           delivery_enabled?: boolean
+          service_dine_in?: boolean
+          service_takeaway?: boolean
           free_delivery_enabled?: boolean
           free_delivery_start?: number | null
           free_delivery_end?: number | null
@@ -226,6 +232,8 @@ export interface Database {
           restaurant_id: string
           user_id: string
           role: StaffRole
+          display_name: string | null
+          created_by: string | null
           created_at: string
         }
         Insert: {
@@ -233,6 +241,8 @@ export interface Database {
           restaurant_id: string
           user_id: string
           role?: StaffRole
+          display_name?: string | null
+          created_by?: string | null
           created_at?: string
         }
         Update: {
@@ -240,6 +250,8 @@ export interface Database {
           restaurant_id?: string
           user_id?: string
           role?: StaffRole
+          display_name?: string | null
+          created_by?: string | null
           created_at?: string
         }
         Relationships: []
@@ -780,6 +792,49 @@ export interface Database {
       admin_delete_payment_method: {
         Args: {
           p_method_id: string
+        }
+        Returns: Json
+      }
+      admin_set_branch_services: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string
+          p_delivery: boolean
+          p_dine_in: boolean
+          p_takeaway: boolean
+        }
+        Returns: Json
+      }
+      admin_list_staff: {
+        Args: {
+          p_restaurant_id: string
+        }
+        Returns: {
+          user_id: string
+          display_name: string | null
+          email: string
+          role: StaffRole
+          created_by: string | null
+          created_by_name: string | null
+          created_at: string
+          can_delete: boolean
+          is_self: boolean
+        }[]
+      }
+      admin_create_staff_account: {
+        Args: {
+          p_restaurant_id: string
+          p_name: string
+          p_email: string
+          p_password: string
+          p_role: string
+        }
+        Returns: Json
+      }
+      admin_delete_staff_account: {
+        Args: {
+          p_restaurant_id: string
+          p_user_id: string
         }
         Returns: Json
       }

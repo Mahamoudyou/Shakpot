@@ -15,6 +15,7 @@ import {
   AlertCircle,
   ClipboardList,
   CreditCard,
+  Users,
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { createClient } from "@/lib/supabase/client";
@@ -27,9 +28,10 @@ import { MenuTab } from "@/components/admin/MenuTab";
 import { OrdersTab } from "@/components/admin/OrdersTab";
 import { SettingsTab } from "@/components/admin/settings/SettingsTab";
 import { PaymentsTab } from "@/components/admin/PaymentsTab";
+import { StaffTab } from "@/components/admin/StaffTab";
 import { useAdminSession, canManageMenu } from "@/components/admin/AdminSession";
 
-type MainTab = "dashboard" | "orders" | "products" | "payments" | "settings";
+type MainTab = "dashboard" | "orders" | "products" | "payments" | "staff" | "settings";
 type ProductSubTab = "categories" | "variations" | "menu";
 
 interface Toast {
@@ -43,7 +45,10 @@ export default function AdminDashboardPage() {
   const isMenuManager = canManageMenu(session?.role);
   const { settings: siteSettings } = useSiteSettings();
 
-  const [activeTab, setActiveTab] = useState<MainTab>("orders");
+  const [selectedTab, setActiveTab] = useState<MainTab>("orders");
+  // Rôle Staff : uniquement la page Commandes (les autres vues ne sont jamais rendues ; la base refuse
+  // de toute façon les opérations d'administration à ce rôle).
+  const activeTab: MainTab = isMenuManager ? selectedTab : "orders";
   const [productSubTab, setProductSubTab] = useState<ProductSubTab>(
     isMenuManager ? "categories" : "menu"
   );
@@ -98,13 +103,16 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const sidebarItems: { id: MainTab; label: string; icon: typeof LayoutDashboard }[] = [
-    { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
-    { id: "orders", label: "Commandes", icon: ClipboardList },
-    { id: "products", label: "Produits", icon: Package },
-    { id: "payments", label: "Paiements", icon: CreditCard },
-    { id: "settings", label: "Paramètres", icon: Settings },
-  ];
+  const sidebarItems: { id: MainTab; label: string; icon: typeof LayoutDashboard }[] = isMenuManager
+    ? [
+        { id: "dashboard", label: "Tableau de bord", icon: LayoutDashboard },
+        { id: "orders", label: "Commandes", icon: ClipboardList },
+        { id: "products", label: "Produits", icon: Package },
+        { id: "payments", label: "Paiements", icon: CreditCard },
+        { id: "staff", label: "Personnel", icon: Users },
+        { id: "settings", label: "Paramètres", icon: Settings },
+      ]
+    : [{ id: "orders", label: "Commandes", icon: ClipboardList }];
 
   const productSubTabs: { id: ProductSubTab; label: string; icon: typeof Layers; count: number }[] = [
     ...(isMenuManager
@@ -414,9 +422,12 @@ export default function AdminDashboardPage() {
 
           {/* ==================== VUE 4 : PARAMÈTRES (ONGLETS) ==================== */}
           {/* ==================== VUE : PAIEMENTS (par branche) ==================== */}
-          {activeTab === "payments" && <PaymentsTab canEdit={isMenuManager} onNotify={showToast} />}
+          {activeTab === "payments" && isMenuManager && <PaymentsTab canEdit={isMenuManager} onNotify={showToast} />}
 
-          {activeTab === "settings" && <SettingsTab canEdit={isMenuManager} onNotify={showToast} />}
+          {/* ==================== VUE : PERSONNEL (comptes Admin / Staff) ==================== */}
+          {activeTab === "staff" && isMenuManager && <StaffTab onNotify={showToast} />}
+
+          {activeTab === "settings" && isMenuManager && <SettingsTab canEdit={isMenuManager} onNotify={showToast} />}
 
         </div>
       </div>

@@ -215,6 +215,8 @@ export const so: Dictionary = {
 
     errorMode: "Fadlan kor ka dooro nooca dalabka",
     noModes: "Dalabka online-ka hadda lama heli karo. Fadlan si toos ah ula xiriir makhaayadda.",
+    noModesBranch: (branch: string) =>
+      `Laanta ${branch} ma laha hab adeeg (keenid, halkan ku cun, qaado) oo diyaar ah. Fadlan dooro laan kale ama si toos ah ula xiriir makhaayadda.`,
     errorPhoneEmpty: "Fadlan geli lambarka taleefankaaga",
     errorPhoneFormat: "Lambarku waa inuu ahaadaa 8 tiro oo ku bilaabmaa 77 (tusaale: 77123456)",
     errorTableEmpty: "Fadlan geli lambarka miiskaaga",

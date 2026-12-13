@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
-import { Branch, DeliveryZone, branchFromRow, zoneFromRow } from "@/lib/delivery";
+import { Branch, BranchServices, DeliveryZone, branchFromRow, zoneFromRow } from "@/lib/delivery";
 import { DEMO_BRANCHES, DEMO_FREE_DELIVERY_ENABLED, DEMO_ZONES } from "@/data/deliveryZones";
 
 export interface DeliveryActionResult {
@@ -32,6 +32,8 @@ interface DeliveryContextType {
   reload: () => Promise<void>;
   /** Administration : activer / désactiver la livraison d'une branche. */
   setBranchDelivery: (branchId: string, enabled: boolean) => Promise<DeliveryActionResult>;
+  /** Administration : options de service d'une branche (Livraison / Sur place / À emporter). */
+  setBranchServices: (branchId: string, services: BranchServices) => Promise<DeliveryActionResult>;
   /** Administration : créer (zoneId null) ou modifier une zone d'une branche. */
   saveZone: (
     branchId: string,
@@ -144,6 +146,29 @@ export function DeliveryProvider({
     [run]
   );
 
+  const setBranchServices = useCallback(
+    (branchId: string, services: BranchServices) =>
+      run(
+        () =>
+          createClient().rpc("admin_set_branch_services", {
+            p_restaurant_id: RESTAURANT_ID,
+            p_branch_slug: branchId,
+            p_delivery: services.delivery,
+            p_dine_in: services.dineIn,
+            p_takeaway: services.takeaway,
+          }),
+        () =>
+          setBranches((prev) =>
+            prev.map((b) =>
+              b.id === branchId
+                ? { ...b, deliveryEnabled: services.delivery, dineInEnabled: services.dineIn, takeawayEnabled: services.takeaway }
+                : b
+            )
+          )
+      ),
+    [run]
+  );
+
   const saveZone = useCallback(
     (branchId: string, zoneId: string | null, zone: { name: string; description: string; price: number }) =>
       run(() =>
@@ -204,6 +229,7 @@ export function DeliveryProvider({
         isLoaded,
         reload,
         setBranchDelivery,
+        setBranchServices,
         saveZone,
         deleteZone,
         saveFreeDelivery,

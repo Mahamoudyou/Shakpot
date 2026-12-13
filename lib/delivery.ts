@@ -17,8 +17,12 @@ export interface Branch {
   whatsappPhone: string;
   displayPhone: string;
   isActive: boolean;
-  /** Livraison activée pour cette branche (Paramètres → Livraison). */
+  /** Livraison activée pour cette branche (Paramètres → Livraison ou Entreprise → Options de service). */
   deliveryEnabled: boolean;
+  /** « Sur place » proposé par cette branche (Paramètres → Entreprise → Options de service). */
+  dineInEnabled: boolean;
+  /** « À emporter » proposé par cette branche. */
+  takeawayEnabled: boolean;
   /** Livraison gratuite configurée pour cette branche (Paramètres → Livraison → Livraison gratuite). */
   freeDeliveryEnabled: boolean;
   /** Créneau de gratuité en minutes depuis minuit (heure locale du restaurant, fin exclue). */
@@ -64,6 +68,8 @@ export function branchFromRow(row: Partial<BranchRow>): Branch | null {
     displayPhone: row.display_phone ?? row.whatsapp_phone ?? "",
     isActive: row.is_active !== false,
     deliveryEnabled: row.delivery_enabled !== false,
+    dineInEnabled: row.service_dine_in !== false,
+    takeawayEnabled: row.service_takeaway !== false,
     freeDeliveryEnabled: row.free_delivery_enabled === true,
     freeDeliveryStart: minuteOrNull(row.free_delivery_start),
     freeDeliveryEnd: minuteOrNull(row.free_delivery_end),
@@ -106,6 +112,18 @@ export function zonesForBranch(zones: DeliveryZone[], branchId: string | null | 
 export function deliverableZones(branch: Branch | null | undefined, zones: DeliveryZone[]): DeliveryZone[] {
   if (!branch || !branch.isActive || !branch.deliveryEnabled) return [];
   return zonesForBranch(zones, branch.id);
+}
+
+/** Options de service d'une branche (aucune si la branche est inconnue ou fermée). */
+export interface BranchServices {
+  delivery: boolean;
+  dineIn: boolean;
+  takeaway: boolean;
+}
+
+export function branchServices(branch: Branch | null | undefined): BranchServices {
+  if (!branch || !branch.isActive) return { delivery: false, dineIn: false, takeaway: false };
+  return { delivery: branch.deliveryEnabled, dineIn: branch.dineInEnabled, takeaway: branch.takeawayEnabled };
 }
 
 /** Minutes écoulées depuis minuit (0-1439) dans le fuseau du restaurant. */

@@ -211,6 +211,8 @@ export const fr = {
 
     errorMode: "Veuillez choisir un mode de commande ci-dessus",
     noModes: "La commande en ligne n'est pas disponible pour le moment. Merci de contacter directement le restaurant.",
+    noModesBranch: (branch: string) =>
+      `Aucun mode de service (livraison, sur place, à emporter) n'est disponible pour la branche ${branch}. Choisissez une autre branche ou contactez directement le restaurant.`,
     errorPhoneEmpty: "Veuillez saisir votre numéro de téléphone",
     errorPhoneFormat: "Le numéro doit comporter exactement 8 chiffres et commencer par 77 (ex: 77123456)",
     errorTableEmpty: "Veuillez indiquer votre numéro de table",

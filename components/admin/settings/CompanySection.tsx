@@ -2,18 +2,14 @@
 
 import { useState, useSyncExternalStore } from "react";
 import {
-  Bike,
   CalendarDays,
   Clock,
   Globe,
   Loader2,
   MapPin,
-  Package,
   Phone,
   Plus,
-  Utensils,
   X,
-  AlertTriangle,
 } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { CompanyPhone, SiteSettings } from "@/lib/siteSettings";
@@ -29,6 +25,7 @@ import {
 } from "@/lib/businessHours";
 import { generateUUID } from "@/lib/uuid";
 import type { SettingsSectionProps } from "./settingsSections";
+import { BranchServicesPanel } from "./BranchServicesPanel";
 
 const inputClass =
   "w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition-shadow disabled:opacity-60 disabled:cursor-not-allowed";
@@ -50,9 +47,6 @@ type Company = Pick<
   | "timezone"
   | "hoursEnabled"
   | "openingHours"
-  | "serviceDelivery"
-  | "serviceDineIn"
-  | "serviceTakeaway"
 >;
 
 /** Adresse en cours d'édition (identifiant local pour la liste). */
@@ -75,9 +69,6 @@ const pickCompany = (s: SiteSettings): Company => ({
   timezone: s.timezone,
   hoursEnabled: s.hoursEnabled,
   openingHours: s.openingHours,
-  serviceDelivery: s.serviceDelivery,
-  serviceDineIn: s.serviceDineIn,
-  serviceTakeaway: s.serviceTakeaway,
 });
 
 const toDraft = (c: Company): Draft => ({
@@ -161,8 +152,6 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
   // ---------- Horaires ----------
   const updateDay = (index: number, patch: Partial<DaySchedule>) =>
     update({ openingHours: draft.openingHours.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
-
-  const noModeEnabled = !draft.serviceDelivery && !draft.serviceDineIn && !draft.serviceTakeaway;
 
   // Aperçu de l'état qu'aura le site avec ces réglages (à l'instant présent)
   const previewStatus =
@@ -551,36 +540,6 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
         )}
       </section>
 
-      {/* ==================== OPTIONS DE SERVICE ==================== */}
-      <section className="p-5 rounded-2xl border border-border bg-surface space-y-4">
-        <h3 className="text-base font-bold text-foreground">Options de Service</h3>
-        {(
-          [
-            { key: "serviceDelivery", label: "Livraison", icon: Bike },
-            { key: "serviceDineIn", label: "Sur place", icon: Utensils },
-            { key: "serviceTakeaway", label: "À emporter", icon: Package },
-          ] as const
-        ).map(({ key, label, icon: Icon }) => (
-          <label key={key} className="flex items-center gap-3 text-sm text-foreground cursor-pointer w-fit">
-            <Icon className="w-5 h-5 text-emerald-700 dark:text-emerald-500" />
-            <input
-              type="checkbox"
-              className={checkboxClass}
-              checked={draft[key]}
-              disabled={disabled}
-              onChange={(e) => update({ [key]: e.target.checked } as Partial<Draft>)}
-            />
-            {label} ({draft[key] ? "Actif" : "Inactif"})
-          </label>
-        ))}
-        {noModeEnabled && (
-          <p className="flex items-start gap-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            Aucun mode activé : les clients ne pourront plus passer de commande en ligne.
-          </p>
-        )}
-      </section>
-
       {/* ==================== ENREGISTREMENT ==================== */}
       {canEdit && (
         <div className="pt-6 border-t border-border flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
@@ -600,6 +559,9 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
           </button>
         </div>
       )}
+
+      {/* ==================== OPTIONS DE SERVICE (par branche, enregistrement séparé) ==================== */}
+      <BranchServicesPanel canEdit={canEdit} onNotify={onNotify} />
     </div>
   );
 }

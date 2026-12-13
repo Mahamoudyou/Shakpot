@@ -33,6 +33,7 @@ import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import {
   branchFreeWindow,
+  branchServices,
   deliverableZones,
   formatMinutes,
   isFreeDeliveryNow,
@@ -179,13 +180,14 @@ export function CartDrawer() {
   // Zone sélectionnée actuelle (une zone d'une autre branche n'est jamais retenue)
   const selectedZone = availableDeliveryZones.find((z) => z.id === deliveryZoneId);
 
-  // Modes de commande activés dans Paramètres → Entreprise → Options de service.
-  // Un mode désactivé n'est ni proposé ni utilisable (le serveur le refuse aussi).
-  // La livraison exige en plus que la branche du panier la propose (Paramètres → Livraison).
+  // Modes de commande de LA branche du panier (Paramètres → Entreprise → Options de service, V5.12).
+  // Un mode désactivé pour cette branche n'est ni affiché ni utilisable (le serveur le refuse aussi).
+  // La livraison exige en plus au moins une zone pour cette branche (Paramètres → Livraison).
+  const services = branchServices(liveBranch);
   const enabledModes: OrderMode[] = [
-    ...(siteSettings.serviceDineIn ? (["sur_place"] as const) : []),
-    ...(siteSettings.serviceDelivery && branchDeliveryAvailable ? (["livraison"] as const) : []),
-    ...(siteSettings.serviceTakeaway ? (["en_route"] as const) : []),
+    ...(services.dineIn ? (["sur_place"] as const) : []),
+    ...(services.delivery && branchDeliveryAvailable ? (["livraison"] as const) : []),
+    ...(services.takeaway ? (["en_route"] as const) : []),
   ];
   const orderMode = chosenMode && enabledModes.includes(chosenMode) ? chosenMode : null;
   const noModeAvailable = enabledModes.length === 0;
@@ -306,7 +308,7 @@ export function CartDrawer() {
     }
 
     if (!orderMode) {
-      errors.orderMode = noModeAvailable ? t.cart.noModes : t.cart.errorMode;
+      errors.orderMode = noModeAvailable ? t.cart.noModesBranch(primaryBranch.name) : t.cart.errorMode;
       setFormErrors(errors);
       return false;
     }
@@ -797,10 +799,10 @@ export function CartDrawer() {
                   <span>{t.cart.chooseMode}</span>
                   <RequiredDot />
                 </label>
-                {noModeAvailable && (
+                {noModeAvailable && !branchUnavailable && (
                   <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-sm font-semibold flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{t.cart.noModes}</span>
+                    <span>{t.cart.noModesBranch(primaryBranch.name)}</span>
                   </div>
                 )}
                 <div
@@ -810,7 +812,7 @@ export function CartDrawer() {
                 >
                   
                   {/* Option 1 : Sur place */}
-                  {siteSettings.serviceDineIn && (
+                  {enabledModes.includes("sur_place") && (
                   <button
                     type="button"
                     onClick={() => {
@@ -848,7 +850,7 @@ export function CartDrawer() {
                   )}
 
                   {/* Option 3 : À emporter */}
-                  {siteSettings.serviceTakeaway && (
+                  {enabledModes.includes("en_route") && (
                   <button
                     type="button"
                     onClick={() => {
@@ -874,7 +876,7 @@ export function CartDrawer() {
                     <span>{t.cart.branchUnavailable(primaryBranch.name)}</span>
                   </div>
                 )}
-                {!branchUnavailable && siteSettings.serviceDelivery && !branchDeliveryAvailable && (
+                {!branchUnavailable && services.delivery && !branchDeliveryAvailable && (
                   <p className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-start gap-2">
                     <Bike className="w-4 h-4 shrink-0" />
                     <span>{t.cart.deliveryUnavailable(primaryBranch.name)}</span>

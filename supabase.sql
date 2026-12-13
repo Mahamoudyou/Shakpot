@@ -1,7 +1,17 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.11 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.12 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
 --
+-- V5.12 :
+--   * Administration → Personnel : comptes Admin / Staff créés dans Supabase Auth par les RPC
+--     admin_list_staff / admin_create_staff_account / admin_delete_staff_account
+--     (restaurant_staff.display_name / created_by ; un admin ne supprime que les comptes qu'il a créés ;
+--     plus aucune écriture directe sur restaurant_staff depuis le site ; owners jamais gérés ici)
+--   * Le rôle Staff n'a plus accès qu'aux Commandes : disponibilité des plats et envoi d'images
+--     réservés aux owners / admins
+--   * Options de service PAR BRANCHE (branches.service_dine_in / service_takeaway + delivery_enabled),
+--     RPC admin_set_branch_services ; reprise unique des anciens réglages restaurants.service_* ;
+--     create_order_with_items vérifie les modes de LA branche de la commande
 -- V5.11 :
 --   * Administration → Paiements : table payment_methods (une branche par méthode, QR code, code marchand,
 --     logo, consigne), RPC admin_save_payment_method / admin_delete_payment_method ; create_order_with_items
@@ -226,6 +236,28 @@ BEGIN
   END IF;
 END $branch_free_checks$;
 
+-- V5.12 : options de service PAR BRANCHE (Paramètres → Entreprise → Options de service).
+-- Livraison = branches.delivery_enabled (même réglage que Paramètres → Livraison) ;
+-- Sur place = service_dine_in ; À emporter = service_takeaway.
+-- Reprise unique (au premier passage) des anciens réglages généraux du restaurant
+-- (restaurants.service_*) : chaque branche garde exactement les modes qui étaient disponibles.
+DO $branch_services$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'branches' AND column_name = 'service_dine_in'
+  ) THEN
+    ALTER TABLE public.branches ADD COLUMN service_dine_in BOOLEAN NOT NULL DEFAULT true;
+    ALTER TABLE public.branches ADD COLUMN service_takeaway BOOLEAN NOT NULL DEFAULT true;
+    UPDATE public.branches b
+    SET service_dine_in = coalesce(r.service_dine_in, true),
+        service_takeaway = coalesce(r.service_takeaway, true),
+        delivery_enabled = b.delivery_enabled AND coalesce(r.service_delivery, true)
+    FROM public.restaurants r
+    WHERE r.id = b.restaurant_id;
+  END IF;
+END $branch_services$;
+
 INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
 VALUES
   ('00000000-0000-0000-0000-000000000001', 'einguella', 'EINGUELLA', '25377711448', '+253 77 71 14 48', true),
@@ -380,6 +412,11 @@ CREATE TABLE IF NOT EXISTS public.restaurant_staff (
 );
 
 ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'staff';
+-- V5.12 : page Personnel. Nom affiché du membre et compte qui l'a créé (règle de suppression :
+-- un admin ne supprime que les comptes qu'il a lui-même créés).
+ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS display_name TEXT;
+ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_restaurant_staff_created_by ON public.restaurant_staff (created_by);
 
 -- ==============================================================================
 -- 6. FONCTIONS HELPER DE SÉCURITÉ RLS (SECURITY DEFINER)
@@ -1126,6 +1163,9 @@ DECLARE
   v_srv_takeaway BOOLEAN;
   v_closed_reason TEXT;
   v_branch_delivery BOOLEAN := false;
+  v_branch_dine_in BOOLEAN := false;
+  v_branch_takeaway BOOLEAN := false;
+  v_mode_suffix TEXT;
   v_has_custom_payments BOOLEAN := false;
   v_payment_method_id UUID := NULL;
   v_payment_branch TEXT := NULL;
@@ -1191,16 +1231,7 @@ BEGIN
     RAISE EXCEPTION 'Mode de commande non reconnu : %', p_mode;
   END IF;
 
-  -- 3 bis. V5.6 : modes de commande activés (Paramètres → Entreprise → Options de service)
-  IF p_mode = 'livraison' AND NOT v_srv_delivery THEN
-    RAISE EXCEPTION 'Le mode de commande « Livraison » n''est pas disponible actuellement.';
-  END IF;
-  IF p_mode = 'sur_place' AND NOT v_srv_dine_in THEN
-    RAISE EXCEPTION 'Le mode de commande « Sur place » n''est pas disponible actuellement.';
-  END IF;
-  IF p_mode IN ('en_route', 'a_emporter') AND NOT v_srv_takeaway THEN
-    RAISE EXCEPTION 'Le mode de commande « À emporter » n''est pas disponible actuellement.';
-  END IF;
+  -- (3 bis. V5.12 : les modes de service sont vérifiés PAR BRANCHE à l'étape 4 bis.)
 
   IF p_mode = 'sur_place' AND coalesce(trim(p_table_number), '') = '' THEN
     RAISE EXCEPTION 'Le numéro de table est obligatoire pour les commandes sur place.';
@@ -1226,7 +1257,8 @@ BEGIN
 
   -- 4 bis. Validation de la branche (point de vente) qui prépare la commande
   IF coalesce(trim(p_branch), '') <> '' THEN
-    SELECT slug, name, coalesce(delivery_enabled, true) INTO v_branch_slug, v_branch_name, v_branch_delivery
+    SELECT slug, name, coalesce(delivery_enabled, true), coalesce(service_dine_in, true), coalesce(service_takeaway, true)
+    INTO v_branch_slug, v_branch_name, v_branch_delivery, v_branch_dine_in, v_branch_takeaway
     FROM public.branches
     WHERE restaurant_id = p_restaurant_id
       AND slug = lower(trim(p_branch))
@@ -1235,6 +1267,37 @@ BEGIN
     IF v_branch_slug IS NULL THEN
       RAISE EXCEPTION 'La branche « % » est inconnue ou fermée.', p_branch;
     END IF;
+  END IF;
+
+  -- 4 bis (suite). V5.12 : modes de service de LA branche (Paramètres → Entreprise → Options de service).
+  -- Un restaurant qui a des branches actives exige une branche ; les réglages d'une branche ne
+  -- s'appliquent jamais à une autre. Sans aucune branche : anciens réglages généraux du restaurant.
+  IF v_branch_slug IS NULL AND EXISTS (
+    SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND is_active = true
+  ) THEN
+    RAISE EXCEPTION 'Veuillez choisir la branche qui prépare votre commande.';
+  END IF;
+
+  IF v_branch_slug IS NOT NULL THEN
+    v_srv_delivery := v_branch_delivery;
+    v_srv_dine_in := v_branch_dine_in;
+    v_srv_takeaway := v_branch_takeaway;
+    v_mode_suffix := ' pour la branche ' || v_branch_name;
+    IF NOT (v_srv_delivery OR v_srv_dine_in OR v_srv_takeaway) THEN
+      RAISE EXCEPTION 'Aucun mode de service n''est disponible pour la branche %.', v_branch_name;
+    END IF;
+  ELSE
+    v_mode_suffix := ' actuellement';
+  END IF;
+
+  IF p_mode = 'livraison' AND NOT v_srv_delivery THEN
+    RAISE EXCEPTION 'Le mode de commande « Livraison » n''est pas disponible%.', v_mode_suffix;
+  END IF;
+  IF p_mode = 'sur_place' AND NOT v_srv_dine_in THEN
+    RAISE EXCEPTION 'Le mode de commande « Sur place » n''est pas disponible%.', v_mode_suffix;
+  END IF;
+  IF p_mode IN ('en_route', 'a_emporter') AND NOT v_srv_takeaway THEN
+    RAISE EXCEPTION 'Le mode de commande « À emporter » n''est pas disponible%.', v_mode_suffix;
   END IF;
 
   -- 4 ter. V5.11 : la méthode de paiement doit appartenir à la branche de la commande
@@ -1827,27 +1890,11 @@ CREATE POLICY "Admins manage domains" ON public.restaurant_domains
 CREATE POLICY "Staff can view their memberships" ON public.restaurant_staff
   FOR SELECT USING (user_id = auth.uid() OR public.is_restaurant_admin(restaurant_id));
 
-CREATE POLICY "Admins can insert staff" ON public.restaurant_staff
-  FOR INSERT WITH CHECK (
-    public.is_restaurant_admin(restaurant_id)
-    AND (role <> 'owner' OR public.is_restaurant_owner(restaurant_id))
-  );
-
-CREATE POLICY "Admins update staff" ON public.restaurant_staff
-  FOR UPDATE USING (
-    public.is_restaurant_admin(restaurant_id)
-    AND (role <> 'owner' OR public.is_restaurant_owner(restaurant_id))
-  )
-  WITH CHECK (
-    public.is_restaurant_admin(restaurant_id)
-    AND (role <> 'owner' OR public.is_restaurant_owner(restaurant_id))
-  );
-
-CREATE POLICY "Admins delete staff" ON public.restaurant_staff
-  FOR DELETE USING (
-    public.is_restaurant_admin(restaurant_id)
-    AND (role <> 'owner' OR public.is_restaurant_owner(restaurant_id))
-  );
+-- V5.12 : plus AUCUNE écriture directe sur restaurant_staff depuis le site (ni insertion, ni
+-- modification, ni suppression) : la page Personnel passe uniquement par les RPC sécurisées
+-- admin_create_staff_account / admin_delete_staff_account, qui appliquent les règles
+-- (pas de compte owner, un admin ne supprime que les comptes qu'il a créés…).
+-- Les comptes owner se gèrent exclusivement depuis l'éditeur SQL de Supabase.
 
 -- E. CATÉGORIES
 CREATE POLICY "Public categories read" ON public.categories
@@ -1996,18 +2043,18 @@ CREATE POLICY "Public Access to Restaurant Media" ON storage.objects
 CREATE POLICY "Staff upload to Restaurant Media" ON storage.objects
   FOR INSERT TO authenticated WITH CHECK (
     bucket_id = 'restaurant-media'
-    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin', 'staff'])
+    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin'])
   );
 
 -- 3. Mise à jour (UPDATE) : réservée aux membres autorisés dans le dossier de leur restaurant
 CREATE POLICY "Staff update Restaurant Media" ON storage.objects
   FOR UPDATE TO authenticated USING (
     bucket_id = 'restaurant-media'
-    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin', 'staff'])
+    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin'])
   )
   WITH CHECK (
     bucket_id = 'restaurant-media'
-    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin', 'staff'])
+    AND public.can_manage_storage_object(name, ARRAY['owner', 'admin'])
   );
 
 -- 4. Suppression (DELETE) : réservée aux administrateurs / propriétaires du restaurant
@@ -2023,7 +2070,7 @@ CREATE POLICY "Admins delete Restaurant Media" ON storage.objects
 -- restaurant concerné. Elles ne sont PLUS exécutables par le rôle anon.
 -- ==============================================================================
 
--- Disponibilité d'un produit : autorisée à tout membre du personnel (owner/admin/staff)
+-- Disponibilité d'un produit : V5.12 réservée aux owners / admins (le Staff n'a accès qu'aux Commandes)
 CREATE OR REPLACE FUNCTION public.admin_toggle_product_availability(
   p_product_id UUID,
   p_is_available BOOLEAN
@@ -2042,8 +2089,8 @@ BEGIN
     RAISE EXCEPTION 'Produit introuvable.';
   END IF;
 
-  IF NOT public.is_restaurant_member(v_restaurant_id) THEN
-    RAISE EXCEPTION 'Accès refusé : vous n''êtes pas membre du personnel de ce restaurant.' USING ERRCODE = '42501';
+  IF NOT public.is_restaurant_admin(v_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier la disponibilité des plats.' USING ERRCODE = '42501';
   END IF;
 
   UPDATE public.products
@@ -3609,6 +3656,249 @@ REVOKE ALL ON FUNCTION public.admin_delete_payment_method FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_delete_payment_method TO authenticated, service_role;
 
 -- ==============================================================================
+-- 20 ter. V5.12 : OPTIONS DE SERVICE PAR BRANCHE (Paramètres → Entreprise → Options de service)
+-- Livraison / Sur place / À emporter, réglés indépendamment pour chaque branche d'UN restaurant.
+-- ==============================================================================
+CREATE OR REPLACE FUNCTION public.admin_set_branch_services(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_delivery BOOLEAN,
+  p_dine_in BOOLEAN,
+  p_takeaway BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row public.branches%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent modifier les options de service.' USING ERRCODE = '42501';
+  END IF;
+  IF p_delivery IS NULL OR p_dine_in IS NULL OR p_takeaway IS NULL THEN
+    RAISE EXCEPTION 'Valeur d''activation invalide.';
+  END IF;
+
+  UPDATE public.branches
+  SET delivery_enabled = p_delivery,
+      service_dine_in = p_dine_in,
+      service_takeaway = p_takeaway
+  WHERE restaurant_id = p_restaurant_id AND slug = lower(trim(coalesce(p_branch_slug, '')))
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_set_branch_services(UUID, TEXT, BOOLEAN, BOOLEAN, BOOLEAN) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_set_branch_services(UUID, TEXT, BOOLEAN, BOOLEAN, BOOLEAN) TO authenticated, service_role;
+
+-- ==============================================================================
+-- 20 quater. V5.12 : PAGE PERSONNEL (comptes Admin et Staff d'un restaurant)
+-- - Réservé aux owners / admins du restaurant concerné (jamais un autre restaurant).
+-- - Les comptes sont de vrais comptes Supabase Auth (mot de passe haché en bcrypt, jamais en clair),
+--   confirmés d'office : la personne peut se connecter immédiatement avec ses identifiants.
+-- - Les comptes owner ne sont ni listés, ni créés, ni supprimés ici (gestion via l'éditeur SQL).
+-- - Un admin ne supprime que les comptes qu'il a créés ; un owner peut supprimer tout compte
+--   Admin / Staff de son restaurant ; personne ne supprime son propre compte.
+-- ==============================================================================
+CREATE OR REPLACE FUNCTION public.admin_list_staff(p_restaurant_id UUID)
+RETURNS TABLE (
+  user_id UUID,
+  display_name TEXT,
+  email TEXT,
+  role TEXT,
+  created_by UUID,
+  created_by_name TEXT,
+  created_at TIMESTAMPTZ,
+  can_delete BOOLEAN,
+  is_self BOOLEAN
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_uid UUID := auth.uid();
+  v_is_owner BOOLEAN;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent gérer le personnel.' USING ERRCODE = '42501';
+  END IF;
+  v_is_owner := public.is_restaurant_owner(p_restaurant_id);
+
+  RETURN QUERY
+  SELECT
+    s.user_id,
+    coalesce(nullif(s.display_name, ''), nullif(u.raw_user_meta_data ->> 'full_name', ''), split_part(u.email, '@', 1))::TEXT,
+    u.email::TEXT,
+    s.role::TEXT,
+    s.created_by,
+    CASE
+      WHEN s.created_by IS NULL THEN NULL
+      WHEN cs.role = 'owner' THEN 'Propriétaire'
+      ELSE coalesce(nullif(cs.display_name, ''), cu.email)::TEXT
+    END,
+    s.created_at,
+    (s.user_id IS DISTINCT FROM v_uid AND (v_is_owner OR s.created_by = v_uid)),
+    (s.user_id = v_uid)
+  FROM public.restaurant_staff s
+  JOIN auth.users u ON u.id = s.user_id
+  LEFT JOIN public.restaurant_staff cs ON cs.restaurant_id = s.restaurant_id AND cs.user_id = s.created_by
+  LEFT JOIN auth.users cu ON cu.id = s.created_by
+  WHERE s.restaurant_id = p_restaurant_id
+    AND s.role IN ('admin', 'staff')
+  ORDER BY CASE s.role WHEN 'admin' THEN 0 ELSE 1 END, s.created_at;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_list_staff(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_list_staff(UUID) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_create_staff_account(
+  p_restaurant_id UUID,
+  p_name TEXT,
+  p_email TEXT,
+  p_password TEXT,
+  p_role TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_caller UUID := auth.uid();
+  v_name TEXT := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_email TEXT := lower(trim(coalesce(p_email, '')));
+  v_role TEXT := lower(trim(coalesce(p_role, '')));
+  v_user_id UUID := gen_random_uuid();
+BEGIN
+  IF v_caller IS NULL OR NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent créer des comptes.' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_role NOT IN ('admin', 'staff') THEN
+    RAISE EXCEPTION 'Rôle invalide : choisissez Admin ou Staff.';
+  END IF;
+  IF v_name = '' THEN
+    RAISE EXCEPTION 'Le nom est obligatoire.';
+  END IF;
+  IF char_length(v_name) > 80 OR v_name ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'Nom invalide (80 caractères maximum).';
+  END IF;
+  IF v_email = '' THEN
+    RAISE EXCEPTION 'L''adresse e-mail est obligatoire.';
+  END IF;
+  IF char_length(v_email) > 254 OR v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@.]{2,}$' THEN
+    RAISE EXCEPTION 'Adresse e-mail invalide (format attendu : nom@exemple.com).';
+  END IF;
+  IF p_password IS NULL OR char_length(p_password) < 8 THEN
+    RAISE EXCEPTION 'Le mot de passe doit contenir au moins 8 caractères.';
+  END IF;
+  IF octet_length(p_password) > 72 THEN
+    RAISE EXCEPTION 'Le mot de passe est trop long (72 caractères maximum).';
+  END IF;
+  IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = v_email) THEN
+    RAISE EXCEPTION 'Un compte existe déjà avec cette adresse e-mail.';
+  END IF;
+
+  BEGIN
+    INSERT INTO auth.users (
+      instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change
+    ) VALUES (
+      '00000000-0000-0000-0000-000000000000', v_user_id, 'authenticated', 'authenticated', v_email,
+      crypt(p_password, gen_salt('bf', 10)), now(),
+      jsonb_build_object('provider', 'email', 'providers', jsonb_build_array('email')),
+      jsonb_build_object('full_name', v_name), now(), now(),
+      '', '', '', ''
+    );
+
+    INSERT INTO auth.identities (
+      id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at
+    ) VALUES (
+      gen_random_uuid(), v_user_id, v_user_id::TEXT,
+      jsonb_build_object('sub', v_user_id::TEXT, 'email', v_email, 'email_verified', true, 'phone_verified', false),
+      'email', now(), now(), now()
+    );
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'Un compte existe déjà avec cette adresse e-mail.';
+  END;
+
+  INSERT INTO public.restaurant_staff (restaurant_id, user_id, role, display_name, created_by)
+  VALUES (p_restaurant_id, v_user_id, v_role, v_name, v_caller);
+
+  RETURN jsonb_build_object('success', true, 'user_id', v_user_id, 'email', v_email, 'role', v_role, 'display_name', v_name);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_staff_account(p_restaurant_id UUID, p_user_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller UUID := auth.uid();
+  v_row public.restaurant_staff%ROWTYPE;
+  v_account_deleted BOOLEAN := false;
+BEGIN
+  IF v_caller IS NULL OR NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent supprimer des comptes.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT * INTO v_row
+  FROM public.restaurant_staff
+  WHERE restaurant_id = p_restaurant_id AND user_id = p_user_id
+  FOR UPDATE;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Membre introuvable dans ce restaurant.';
+  END IF;
+  IF v_row.role = 'owner' THEN
+    RAISE EXCEPTION 'Le compte propriétaire est protégé : il ne peut pas être supprimé depuis cette page.';
+  END IF;
+  IF v_row.user_id = v_caller THEN
+    RAISE EXCEPTION 'Vous ne pouvez pas supprimer votre propre compte.';
+  END IF;
+  IF NOT public.is_restaurant_owner(p_restaurant_id) AND v_row.created_by IS DISTINCT FROM v_caller THEN
+    RAISE EXCEPTION 'Suppression refusée : vous ne pouvez supprimer que les comptes que vous avez créés.' USING ERRCODE = '42501';
+  END IF;
+
+  DELETE FROM public.restaurant_staff WHERE id = v_row.id;
+
+  -- Le compte de connexion est supprimé s'il n'appartient à aucun autre restaurant
+  -- (sinon seul l'accès à CE restaurant est retiré).
+  IF NOT EXISTS (SELECT 1 FROM public.restaurant_staff WHERE user_id = p_user_id) THEN
+    BEGIN
+      DELETE FROM auth.users WHERE id = p_user_id;
+      v_account_deleted := true;
+    EXCEPTION WHEN foreign_key_violation THEN
+      -- Compte référencé ailleurs : il est conservé mais n'a plus aucun accès à ce restaurant.
+      v_account_deleted := false;
+    END;
+  END IF;
+
+  RETURN jsonb_build_object('success', true, 'user_id', p_user_id, 'account_deleted', v_account_deleted);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_delete_staff_account(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_delete_staff_account(UUID, UUID) TO authenticated, service_role;
+
+-- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)
 -- ==============================================================================
 DO $$
@@ -3826,10 +4116,6 @@ WHERE public.variation_options.sort_order = 0;
 --      '00000000-0000-0000-0000-000000000001'
 --    );
 --
--- 3) Pour ajouter un employé (rôle « staff » ou « admin »), un propriétaire peut exécuter :
---
---    INSERT INTO public.restaurant_staff (restaurant_id, user_id, role)
---    VALUES ('00000000-0000-0000-0000-000000000001',
---            (SELECT id FROM auth.users WHERE email = 'employe@exemple.com'), 'staff');
+-- 3) Les comptes Admin et Staff se créent ensuite depuis le site : Administration → Personnel.
 -- ==============================================================================
 
