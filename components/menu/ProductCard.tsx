@@ -15,7 +15,9 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
   const isAvailable = product.is_available !== false;
   const { t, price } = useI18n();
   const hasPromo = Boolean(product.is_promotion && product.promotion_price);
+  // V5.13 : price === null = produit sans prix principal → aucun prix affiché (ni « 0 FDJ », ni symbole)
   const finalPrice = hasPromo ? (product.promotion_price ?? product.price) : product.price;
+  const showStrikePrice = hasPromo && product.price !== null;
 
   const image = (emojiSize: string) =>
     product.image_url ? (
@@ -58,10 +60,12 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
           )}
         </div>
         <div className="shrink-0 text-right">
-          {hasPromo && <p className="text-xs text-muted line-through">{price(product.price)}</p>}
-          <p className={`text-sm sm:text-base font-bold ${hasPromo ? "text-primary-600" : "text-foreground"}`}>
-            {price(finalPrice)}
-          </p>
+          {showStrikePrice && <p className="text-xs text-muted line-through">{price(product.price ?? 0)}</p>}
+          {finalPrice !== null && (
+            <p className={`text-sm sm:text-base font-bold ${hasPromo ? "text-primary-600" : "text-foreground"}`}>
+              {price(finalPrice)}
+            </p>
+          )}
         </div>
       </button>
     );
@@ -90,12 +94,14 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
         )}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-black/85 via-black/50 to-transparent text-white">
           <h3 className="text-sm sm:text-lg font-bold line-clamp-1">{product.name}</h3>
-          <div className="flex items-baseline gap-2">
-            <span className="text-sm sm:text-base font-extrabold text-secondary-300">
-              {price(finalPrice)}
-            </span>
-            {hasPromo && <span className="text-xs text-white/70 line-through">{price(product.price)}</span>}
-          </div>
+          {finalPrice !== null && (
+            <div className="flex items-baseline gap-2">
+              <span className="text-sm sm:text-base font-extrabold text-secondary-300">
+                {price(finalPrice)}
+              </span>
+              {showStrikePrice && <span className="text-xs text-white/70 line-through">{price(product.price ?? 0)}</span>}
+            </div>
+          )}
         </div>
       </button>
     );
@@ -162,17 +168,21 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
           <div className="flex flex-col">
             {product.is_promotion && product.promotion_price ? (
               <>
-                <span className="text-xs sm:text-sm text-muted line-through">
-                  {price(product.price)}
-                </span>
+                {showStrikePrice && (
+                  <span className="text-xs sm:text-sm text-muted line-through">
+                    {price(product.price ?? 0)}
+                  </span>
+                )}
                 <span className="text-sm sm:text-lg font-bold text-primary-600">
                   {price(product.promotion_price)}
                 </span>
               </>
             ) : (
-              <span className="text-sm sm:text-lg font-bold text-foreground">
-                {price(product.price)}
-              </span>
+              product.price !== null && (
+                <span className="text-sm sm:text-lg font-bold text-foreground">
+                  {price(product.price)}
+                </span>
+              )
             )}
           </div>
 

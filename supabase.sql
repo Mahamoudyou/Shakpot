@@ -1,6 +1,11 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.12 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.13 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.13 :
+--   * Prix principal du produit facultatif : products.price peut être NULL (aucun prix affiché),
+--     distinct d'un vrai prix de 0 FDJ ; admin_upsert_product l'accepte ; à la commande la base vaut 0
+--   * Livraison : l'adresse ou le repère précis devient facultatif (la zone reste obligatoire)
 --
 -- V5.12 :
 --   * Administration → Personnel : comptes Admin / Staff créés dans Supabase Auth par les RPC
@@ -683,6 +688,14 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH T
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS display_order INTEGER;
 -- V5.11 : ordre d'affichage des variantes propre à chaque produit : {"<id du groupe>": 1, …}
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS variation_order JSONB;
+-- V5.13 : prix principal facultatif. NULL = aucun prix affiché (différent d'un vrai prix de 0 FDJ).
+-- Les prix existants ne sont pas modifiés ; un prix renseigné reste positif ou nul.
+ALTER TABLE public.products ALTER COLUMN price DROP NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_price_non_negative') THEN
+    ALTER TABLE public.products ADD CONSTRAINT products_price_non_negative CHECK (price IS NULL OR price >= 0) NOT VALID;
+  END IF;
+END $$;
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -1318,10 +1331,7 @@ BEGIN
 
   -- 5. Tarification stricte de la livraison (CÔTÉ SERVEUR)
   IF p_mode = 'livraison' THEN
-    IF coalesce(trim(p_delivery_address), '') = '' THEN
-      RAISE EXCEPTION 'L''adresse de livraison est obligatoire.';
-    END IF;
-
+    -- V5.13 : l'adresse ou le repère précis est facultatif (la zone reste obligatoire)
     IF coalesce(trim(p_delivery_zone), '') = '' THEN
       RAISE EXCEPTION 'La zone de livraison est obligatoire.';
     END IF;
@@ -1423,7 +1433,8 @@ BEGIN
     IF v_product_record.is_promotion AND v_product_record.promotion_price IS NOT NULL AND v_product_record.promotion_price > 0 THEN
       v_item_unit_price := v_product_record.promotion_price;
     ELSE
-      v_item_unit_price := v_product_record.price;
+      -- V5.13 : produit sans prix principal (NULL) = base 0, le prix vient des variantes choisies
+      v_item_unit_price := coalesce(v_product_record.price, 0);
     END IF;
 
     -- Réinitialisation du contrôle des options pour cet article
@@ -1603,7 +1614,7 @@ BEGIN
     p_mode,
     trim(p_table_number),
     coalesce(v_zone_name, trim(p_delivery_zone)),
-    trim(p_delivery_address),
+    nullif(trim(coalesce(p_delivery_address, '')), ''),
     trim(p_pickup_time),
     v_final_delivery_fee,
     v_subtotal,
@@ -2154,7 +2165,8 @@ BEGIN
     RAISE EXCEPTION 'Le nom du produit est obligatoire.';
   END IF;
 
-  IF p_price IS NULL OR p_price < 0 OR (p_promotion_price IS NOT NULL AND p_promotion_price < 0) THEN
+  -- V5.13 : p_price NULL = produit sans prix principal (autorisé) ; 0 reste un vrai prix de 0 FDJ.
+  IF (p_price IS NOT NULL AND p_price < 0) OR (p_promotion_price IS NOT NULL AND p_promotion_price < 0) THEN
     RAISE EXCEPTION 'Prix invalide.';
   END IF;
 

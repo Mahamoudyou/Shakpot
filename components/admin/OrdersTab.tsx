@@ -302,7 +302,8 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                     <p className="text-muted inline-flex items-start gap-1">
                       <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       <span>
-                        {order.delivery_zone} — {order.delivery_address}
+                        {order.delivery_zone}
+                        {order.delivery_address ? ` — ${order.delivery_address}` : ""}
                       </span>
                     </p>
                   )}

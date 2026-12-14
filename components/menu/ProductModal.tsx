@@ -71,7 +71,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
 
   // Calcul du prix unitaire dynamique avec les prix réels des variations + règle des sauces
   // Prix de base : prix promotionnel uniquement si la promotion est active (règle identique au serveur)
-  let currentBasePrice =
+  // V5.13 : null = produit sans prix principal (rien n'est affiché ; base 0 pour le calcul, comme le serveur)
+  let currentBasePrice: number | null =
     product.is_promotion && product.promotion_price ? product.promotion_price : product.price;
   let singleExtras = 0;
 
@@ -116,8 +117,10 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     }
   });
 
-  const unitPrice = currentBasePrice + singleExtras + quantityExtrasTotal;
+  const unitPrice = (currentBasePrice ?? 0) + singleExtras + quantityExtrasTotal;
   const totalPrice = unitPrice * quantity;
+  // V5.13 : produit sans prix principal et aucune option payante choisie → pas de « 0 FDJ » affiché
+  const showTotal = currentBasePrice !== null || unitPrice > 0;
 
   // Gestion du clic sur une branche (verrouillage strict si panier non vide)
   const handleSelectBranch = (branchId: string) => {
@@ -378,11 +381,13 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                   {isAvailable ? t.product.inStockDot : t.product.outOfStockDot}
                 </span>
               </div>
-              <div className="text-right">
-                <p className="text-xl font-black text-primary-600">
-                  {price(currentBasePrice)}
-                </p>
-              </div>
+              {currentBasePrice !== null && (
+                <div className="text-right">
+                  <p className="text-xl font-black text-primary-600">
+                    {price(currentBasePrice)}
+                  </p>
+                </div>
+              )}
             </div>
             <p className="text-sm text-muted mt-2 leading-relaxed">
               {product.description}
@@ -581,12 +586,14 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
             </div>
 
             {/* Total Dynamique */}
-            <div className="text-right">
-              <p className="text-xs text-muted">{t.product.estimatedTotal}</p>
-              <p className="text-2xl font-black text-foreground">
-                {price(totalPrice)}
-              </p>
-            </div>
+            {showTotal && (
+              <div className="text-right">
+                <p className="text-xs text-muted">{t.product.estimatedTotal}</p>
+                <p className="text-2xl font-black text-foreground">
+                  {price(totalPrice)}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Bouton Ajouter au Panier (Désactivé si rupture de stock) */}
@@ -613,9 +620,11 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
               <>
                 <ShoppingBag className="w-5 h-5" />
                 <span>{t.product.addToCart}</span>
-                <span className="bg-white/20 px-2.5 py-0.5 rounded-full text-xs font-semibold ml-1">
-                  {price(totalPrice)}
-                </span>
+                {showTotal && (
+                  <span className="bg-white/20 px-2.5 py-0.5 rounded-full text-xs font-semibold ml-1">
+                    {price(totalPrice)}
+                  </span>
+                )}
               </>
             )}
           </button>

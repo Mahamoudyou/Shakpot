@@ -61,7 +61,8 @@ export function MenuTab({
   // Formulaire
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [price, setPrice] = useState<number>(500);
+  // V5.13 : texte saisi ; vide = produit sans prix principal (enregistré NULL, jamais 0)
+  const [price, setPrice] = useState<string>("500");
   const [isPromotion, setIsPromotion] = useState(false);
   const [promotionPrice, setPromotionPrice] = useState<number>(0);
   const [description, setDescription] = useState("");
@@ -86,7 +87,7 @@ export function MenuTab({
     setModalTab("basic");
     setName("");
     setCategoryId(categories.length > 0 ? categories[0].id : "");
-    setPrice(600);
+    setPrice("600");
     setIsPromotion(false);
     setPromotionPrice(0);
     setDescription("");
@@ -106,7 +107,7 @@ export function MenuTab({
     setModalTab("basic");
     setName(p.name);
     setCategoryId(p.category_id);
-    setPrice(p.price);
+    setPrice(p.price === null || p.price === undefined ? "" : String(p.price));
     setIsPromotion(Boolean(p.is_promotion));
     setPromotionPrice(p.promotion_price || 0);
     setDescription(p.description || "");
@@ -174,8 +175,10 @@ export function MenuTab({
       setFormError("Veuillez choisir une catégorie pour ce plat.");
       return;
     }
-    if (price <= 0) {
-      setFormError("Le prix doit être supérieur à zéro.");
+    const priceText = price.trim();
+    const finalPrice = priceText === "" ? null : Number(priceText);
+    if (finalPrice !== null && (!Number.isInteger(finalPrice) || finalPrice <= 0)) {
+      setFormError("Le prix doit être un nombre entier supérieur à zéro (ou laissez le champ vide).");
       return;
     }
     const finalDisplayOrder = normalizeDisplayOrder(displayOrder);
@@ -227,7 +230,7 @@ export function MenuTab({
         name: name.trim(),
         slug: editingProduct.slug || slug,
         description: description.trim(),
-        price: Number(price),
+        price: finalPrice,
         category_id: categoryId,
         image_url: finalImageUrl.trim() || undefined,
         is_available: isAvailable,
@@ -241,7 +244,7 @@ export function MenuTab({
         name: name.trim(),
         slug,
         description: description.trim(),
-        price: Number(price),
+        price: finalPrice,
         category_id: categoryId,
         image_url: finalImageUrl.trim() || undefined,
         is_available: isAvailable,
@@ -357,15 +360,19 @@ export function MenuTab({
                   <div className="absolute top-3 right-3 z-10 px-3 py-1 rounded-full bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md text-foreground font-black text-xs shadow-md border border-black/5 dark:border-white/10 flex items-center gap-1">
                     {product.is_promotion && product.promotion_price ? (
                       <>
-                        <span className="line-through text-muted font-normal text-[10px]">
-                          {product.price}
-                        </span>
+                        {product.price !== null && (
+                          <span className="line-through text-muted font-normal text-[10px]">
+                            {product.price}
+                          </span>
+                        )}
                         <span className="text-emerald-600 dark:text-emerald-400">
                           {formatAmount(product.promotion_price)}
                         </span>
                       </>
-                    ) : (
+                    ) : product.price !== null ? (
                       <span>{formatAmount(product.price)}</span>
+                    ) : (
+                      <span className="text-muted font-semibold">Sans prix</span>
                     )}
                   </div>
 
@@ -720,14 +727,16 @@ export function MenuTab({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs font-semibold text-foreground block mb-1.5">
-                        Prix ({symbol}) *
+                        Prix ({symbol}) <span className="font-normal text-muted">(facultatif)</span>
                       </label>
                       <input
                         type="number"
                         min="50"
                         step="50"
+                        inputMode="numeric"
+                        placeholder="Laisser vide = aucun prix affiché"
                         value={price}
-                        onChange={(e) => setPrice(Number(e.target.value) || 0)}
+                        onChange={(e) => setPrice(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
                       />
                     </div>

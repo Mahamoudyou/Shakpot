@@ -11,7 +11,8 @@ export type Product = {
   name: string;
   slug: string;
   description: string;
-  price: number;
+  /** Prix principal. null = aucun prix renseigné (rien n'est affiché) ; 0 = vrai prix de 0 (V5.13). */
+  price: number | null;
   promotion_price?: number | null;
   image_url?: string;
   category_id: string;

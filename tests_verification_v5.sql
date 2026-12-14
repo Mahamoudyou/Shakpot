@@ -24,6 +24,7 @@ DECLARE
   v_guest_token UUID;
   v_pm UUID; -- méthode de paiement de BALBALA 11 (Administration → Paiements)
   v_pm_temp BOOLEAN := false;
+  v_svc RECORD; -- réglages d'origine des modes de BALBALA 11 (restaurés à la fin)
 BEGIN
   RAISE NOTICE '==================================================';
   RAISE NOTICE 'DÉBUT DES TESTS DE SÉCURITÉ SHAKPOT V5.2';
@@ -97,6 +98,14 @@ BEGIN
       v_pm_temp := true;
     END IF;
   END IF;
+
+  -- V5.13 : les tests passent des commandes Sur place / Livraison / À emporter à BALBALA 11.
+  -- Les 3 modes y sont activés le temps du test, puis les réglages d'origine sont restaurés
+  -- (tout le script est une seule transaction : rien n'est visible sur le site).
+  SELECT delivery_enabled, service_dine_in, service_takeaway INTO v_svc
+  FROM public.branches WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
+  UPDATE public.branches SET delivery_enabled = true, service_dine_in = true, service_takeaway = true
+  WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
 
   RAISE NOTICE '✅ [SETUP] Environnements et données de test initialisés.';
 
@@ -316,6 +325,9 @@ BEGIN
   IF v_pm_temp THEN
     DELETE FROM public.payment_methods WHERE id = v_pm;
   END IF;
+  UPDATE public.branches
+  SET delivery_enabled = v_svc.delivery_enabled, service_dine_in = v_svc.service_dine_in, service_takeaway = v_svc.service_takeaway
+  WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
   DELETE FROM public.variation_options WHERE id IN (v_vo1, v_vo2, v_vo3);
   DELETE FROM public.variation_groups WHERE id IN (v_vg1, v_vg2, v_vg3);
   DELETE FROM public.products WHERE id IN (v_prod1, v_prod2);

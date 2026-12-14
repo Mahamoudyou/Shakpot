@@ -70,17 +70,21 @@ export function PromotionSection() {
                 <div className="flex items-center gap-4 mt-auto">
                   {promo.promotion_price ? (
                     <div className="flex flex-col">
-                      <span className="text-sm text-muted line-through">
-                        {price(promo.price)}
-                      </span>
+                      {promo.price !== null && (
+                        <span className="text-sm text-muted line-through">
+                          {price(promo.price)}
+                        </span>
+                      )}
                       <span className="text-2xl font-bold text-primary-600">
                         {price(promo.promotion_price)}
                       </span>
                     </div>
                   ) : (
-                    <span className="text-2xl font-bold text-foreground">
-                      {price(promo.price)}
-                    </span>
+                    promo.price !== null && (
+                      <span className="text-2xl font-bold text-foreground">
+                        {price(promo.price)}
+                      </span>
+                    )
                   )}
                   <Link
                     href="#menu"

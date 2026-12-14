@@ -297,7 +297,7 @@ export interface Database {
           name: string
           slug: string
           description: string | null
-          price: number
+          price: number | null
           promotion_price: number | null
           image_url: string | null
           is_available: boolean
@@ -314,7 +314,7 @@ export interface Database {
           name: string
           slug: string
           description?: string | null
-          price: number
+          price?: number | null
           promotion_price?: number | null
           image_url?: string | null
           is_available?: boolean
@@ -330,7 +330,7 @@ export interface Database {
           name?: string
           slug?: string
           description?: string | null
-          price?: number
+          price?: number | null
           promotion_price?: number | null
           image_url?: string | null
           is_available?: boolean
@@ -668,7 +668,7 @@ export interface Database {
           p_name: string
           p_slug: string
           p_description: string
-          p_price: number
+          p_price: number | null
           p_promotion_price?: number | null
           p_image_url?: string | null
           p_is_available?: boolean

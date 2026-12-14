@@ -333,9 +333,7 @@ export function CartDrawer() {
       if (!selectedZone) {
         errors.deliveryZone = t.cart.errorZone;
       }
-      if (!deliveryAddress.trim()) {
-        errors.deliveryAddress = t.cart.errorAddress;
-      }
+      // V5.13 : l'adresse ou le repère précis est facultatif (seule la zone est obligatoire)
     } else if (orderMode === "en_route") {
       if (!pickupTime) {
         errors.pickupTime = t.cart.errorPickup;
@@ -427,7 +425,7 @@ export function CartDrawer() {
           })),
           p_table_number: orderMode === "sur_place" ? tableNumber.trim() : null,
           p_delivery_zone: orderMode === "livraison" ? selectedZone?.id ?? null : null,
-          p_delivery_address: orderMode === "livraison" ? deliveryAddress.trim() : null,
+          p_delivery_address: orderMode === "livraison" ? deliveryAddress.trim() || null : null,
           p_pickup_time: orderMode === "en_route" ? restaurantPickupTime : null,
           p_payment_method: selectedPayment,
           p_instructions: instructions.trim() || null,
@@ -480,7 +478,7 @@ export function CartDrawer() {
     } else if (orderMode === "livraison") {
       message += `• *${w.mode} :* ${w.delivery}\n`;
       message += `• *${w.deliveryZone} :* ${selectedZone?.name || w.notSpecifiedF}\n`;
-      message += `• *${w.exactAddress} :* ${deliveryAddress.trim()}\n`;
+      message += `• *${w.exactAddress} :* ${deliveryAddress.trim() || w.notSpecifiedF}\n`;
       if (finalDeliveryFee === 0) {
         message += `• *${w.deliveryFee} :* ${
           selectedZoneFreeNow && freeStart
@@ -1116,7 +1114,7 @@ export function CartDrawer() {
                       <div>
                         <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-1.5">
                           <span>{t.cart.address}</span>
-                          <RequiredDot />
+                          <span className="font-normal text-muted">{t.common.optional}</span>
                         </label>
                         <textarea
                           rows={2}
@@ -1293,9 +1291,11 @@ export function CartDrawer() {
                         <strong>{t.cart.zone}</strong> {selectedZone?.name}{" "}
                         {deliveryFee === 0 ? `(${t.common.free})` : `(+${price(deliveryFee)})`}
                       </p>
-                      <p>
-                        <strong>{t.cart.addressLabel}</strong> {deliveryAddress}
-                      </p>
+                      {deliveryAddress.trim() && (
+                        <p>
+                          <strong>{t.cart.addressLabel}</strong> {deliveryAddress.trim()}
+                        </p>
+                      )}
                     </>
                   )}
                   {orderMode === "en_route" && (
