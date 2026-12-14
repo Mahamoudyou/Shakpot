@@ -77,6 +77,9 @@ export const om: Dictionary = {
     errorOutOfStock: "Nyaanni kun amma dhumeera; ajajamuu hin danda'u.",
     errorChooseBranch: "Maaloo dameen ajaja keessan qopheessu filadhaa.",
     errorInvalidBranch: "Maaloo damee sirrii filadhaa.",
+    notAvailableInBranch: (branch: string) => `Oomishni kun damee ${branch} keessatti hin argamu.`,
+    notAvailableAnywhere: "Oomishni kun amma damee banaa kamiyyuu keessatti hin argamu.",
+    availableOnlyIn: "Damee armaan gadii qofa keessatti argama.",
     errorMissingChoices: (groups: string) =>
       `Gaarii keessatti dabaluu keessan dura maaloo “${groups}” keessaa filadhaa.`,
     errorAddFailed: "Oomisha kana dabaluun hin danda'amu: meeshaaleen hundi damee tokko irraa dhufuu qabu.",
@@ -196,6 +199,8 @@ export const om: Dictionary = {
       `Dameen ${branch} dhiyeessii hin qabu. Maaloo gosa ajajaa biraa filadhaa.`,
     branchUnavailable: (branch: string) =>
       `Dameen ${branch} amma hin argamu. Gaarii keessan haqaatii damee biraa filadhaa.`,
+    itemsUnavailableInBranch: (products: string, branch: string) =>
+      `Oomishaaleen kunneen damee ${branch} keessatti hin argaman: ${products}. Itti fufuuf gaarii keessan keessaa haqaa.`,
     selectZone: "-- Naannoo dhiyeessii keessanii filadhaa --",
     zonesServedBy: "Naannolee dameen tajaajilu",
     address: "Teessoo sirrii ykn mallattoo",

@@ -14,7 +14,10 @@ import {
   AlertCircle,
   ClipboardList,
   Store,
+  BellRing,
+  CheckCheck,
 } from "lucide-react";
+import { useOrderAlerts, OrderAlertDeviceControls } from "@/components/admin/OrderAlerts";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID } from "@/lib/config";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
@@ -95,6 +98,20 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
   const [statusFilter, setStatusFilter] = useState<"active" | "all" | OrderStatus>("active");
   const [branchFilter, setBranchFilter] = useState<string>("all");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  // V5.14 : réception confirmée par le personnel (sonnerie de CETTE commande arrêtée)
+  const alerts = useOrderAlerts();
+
+  const handleAcknowledge = async (order: OrderWithItems) => {
+    if (!alerts) return;
+    const result = await alerts.acknowledge(order.id);
+    if (result.ok) {
+      const now = new Date().toISOString();
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, received_at: o.received_at ?? now } : o)));
+      onNotify(`Commande #${orderReference(order.id)} : réception confirmée`);
+    } else {
+      onNotify(`Échec de la confirmation : ${result.error}`, "error");
+    }
+  };
 
   const loadOrders = useCallback(async () => {
     const supabase = createClient();
@@ -233,6 +250,8 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
         </div>
       </div>
 
+      <OrderAlertDeviceControls compact onNotify={onNotify} />
+
       {error && (
         <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-600 text-sm flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -257,9 +276,18 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
             const mode = MODE_LABELS[order.mode] ?? MODE_LABELS.sur_place;
             const ModeIcon = mode.icon;
             const statusInfo = STATUS_OPTIONS.find((s) => s.value === order.status) ?? STATUS_OPTIONS[0];
+            // Nouvelle commande dont la réception n'est pas encore confirmée (elle sonne)
+            const awaitingAck =
+              order.received_at === null && order.status !== "livree" && order.status !== "annulee";
+            const isAcknowledging = alerts?.acknowledgingIds.includes(order.id) ?? false;
 
             return (
-              <div key={order.id} className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-3">
+              <div
+                key={order.id}
+                className={`bg-surface border rounded-2xl p-4 sm:p-5 space-y-3 ${
+                  awaitingAck ? "border-rose-500 ring-2 ring-rose-500/30" : "border-border"
+                }`}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-black text-foreground">
@@ -370,6 +398,36 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                     </select>
                   </div>
                 </div>
+
+                {/* V5.14 : confirmation de réception (arrête la sonnerie de CETTE commande uniquement) */}
+                {awaitingAck ? (
+                  <div className="flex justify-center border-t border-rose-500/30 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleAcknowledge(order)}
+                      disabled={isAcknowledging || !alerts}
+                      title="Confirmer la réception de la commande"
+                      aria-label={`Confirmer la réception de la commande ${orderReference(order.id)}`}
+                      className="w-12 h-12 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center shadow-lg shadow-rose-600/30 transition-transform active:scale-95 disabled:opacity-60 cursor-pointer"
+                    >
+                      {isAcknowledging ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <BellRing className="w-5 h-5 animate-pulse" />
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  order.received_by && (
+                    <p
+                      className="flex justify-center text-emerald-600 dark:text-emerald-400"
+                      title="Réception confirmée"
+                      aria-label="Réception confirmée"
+                    >
+                      <CheckCheck className="w-4 h-4" />
+                    </p>
+                  )
+                )}
               </div>
             );
           })}

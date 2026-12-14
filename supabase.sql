@@ -1,6 +1,15 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.13 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.14 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.14 :
+--   * Disponibilité des produits PAR BRANCHE (products.branch_slugs, NULL = toutes les branches) ;
+--     admin_upsert_product : p_branch_slugs ; create_order_with_items refuse un produit hors de sa branche
+--   * Alertes de nouvelles commandes : orders.received_at / received_by (réception confirmée),
+--     restaurants.order_alert_enabled / order_alert_sound, RPC staff_acknowledge_order /
+--     admin_update_order_alerts ; notifications push (pg_net + tables push_config / push_subscriptions /
+--     push_queue, déclencheur trg_orders_queue_push, RPC staff_register_push / staff_unregister_push /
+--     staff_send_test_push / get_push_public_key / push_claim / push_remove_endpoints)
 --
 -- V5.13 :
 --   * Prix principal du produit facultatif : products.price peut être NULL (aucun prix affiché),
@@ -691,6 +700,9 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS variation_order JSONB;
 -- V5.13 : prix principal facultatif. NULL = aucun prix affiché (différent d'un vrai prix de 0 FDJ).
 -- Les prix existants ne sont pas modifiés ; un prix renseigné reste positif ou nul.
 ALTER TABLE public.products ALTER COLUMN price DROP NOT NULL;
+-- V5.14 : branches où le produit est disponible (slugs de public.branches).
+-- NULL = toutes les branches (cas de tous les produits existants : aucun ne devient indisponible).
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS branch_slugs TEXT[];
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_price_non_negative') THEN
     ALTER TABLE public.products ADD CONSTRAINT products_price_non_negative CHECK (price IS NULL OR price >= 0) NOT VALID;
@@ -1416,7 +1428,7 @@ BEGIN
     END IF;
 
     -- Récupération officielle du produit dans la base
-    SELECT id, category_id, name, price, is_promotion, promotion_price, is_available
+    SELECT id, category_id, name, price, is_promotion, promotion_price, is_available, branch_slugs
     INTO v_product_record
     FROM public.products
     WHERE id = v_product_id AND restaurant_id = p_restaurant_id;
@@ -1427,6 +1439,12 @@ BEGIN
 
     IF v_product_record.is_available = false THEN
       RAISE EXCEPTION 'Le produit « % » est actuellement en rupture de stock.', v_product_record.name;
+    END IF;
+
+    -- V5.14 : le produit doit être disponible dans LA branche de la commande (NULL = toutes)
+    IF v_branch_slug IS NOT NULL AND v_product_record.branch_slugs IS NOT NULL
+       AND NOT (v_branch_slug = ANY(v_product_record.branch_slugs)) THEN
+      RAISE EXCEPTION 'Le produit « % » n''est pas disponible dans la branche %.', v_product_record.name, v_branch_name;
     END IF;
 
     -- Prix de base officiel (priorité promotion)
@@ -2121,6 +2139,8 @@ GRANT EXECUTE ON FUNCTION public.admin_toggle_product_availability TO authentica
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN);
 -- V5.11 : nouveau paramètre p_variation_order (ordre des variantes propre au produit).
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER);
+-- V5.14 : nouveau paramètre p_branch_slugs (branches où le produit est disponible).
+DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB);
 
 CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_product_id UUID,
@@ -2135,7 +2155,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_is_available BOOLEAN DEFAULT true,
   p_is_promotion BOOLEAN DEFAULT false,
   p_display_order INTEGER DEFAULT NULL,
-  p_variation_order JSONB DEFAULT NULL
+  p_variation_order JSONB DEFAULT NULL,
+  p_branch_slugs TEXT[] DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2147,6 +2168,8 @@ DECLARE
   v_slug TEXT;
   v_vo_key TEXT;
   v_vo_value JSONB;
+  v_branch_slugs TEXT[] := NULL;
+  v_all_branches TEXT[];
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
     RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
@@ -2193,6 +2216,34 @@ BEGIN
     END LOOP;
   END IF;
 
+  -- V5.14 : branches où le produit est disponible. NULL = réglage actuel conservé (appel sans ce
+  -- paramètre ; un nouveau produit est alors disponible partout). Sinon : au moins une branche, toutes
+  -- du même restaurant. Si toutes les branches sont cochées, on enregistre NULL (= toutes, y compris
+  -- les branches créées plus tard).
+  IF p_branch_slugs IS NOT NULL THEN
+    SELECT array_agg(DISTINCT lower(trim(s)) ORDER BY lower(trim(s))) INTO v_branch_slugs
+    FROM unnest(p_branch_slugs) AS s
+    WHERE coalesce(trim(s), '') <> '';
+
+    IF v_branch_slugs IS NULL OR array_length(v_branch_slugs, 1) IS NULL THEN
+      RAISE EXCEPTION 'Sélectionnez au moins une branche où le produit est disponible.';
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM unnest(v_branch_slugs) AS s
+      WHERE NOT EXISTS (SELECT 1 FROM public.branches b WHERE b.restaurant_id = p_restaurant_id AND b.slug = s)
+    ) THEN
+      RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+    END IF;
+
+    SELECT array_agg(slug ORDER BY slug) INTO v_all_branches
+    FROM public.branches WHERE restaurant_id = p_restaurant_id;
+
+    IF v_all_branches <@ v_branch_slugs THEN
+      v_branch_slugs := NULL;
+    END IF;
+  END IF;
+
   -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
   v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
   IF EXISTS (
@@ -2204,11 +2255,11 @@ BEGIN
 
   INSERT INTO public.products (
     id, restaurant_id, category_id, name, slug, description,
-    price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, updated_at
+    price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, branch_slugs, updated_at
   ) VALUES (
     p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
     p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
-    p_display_order, p_variation_order, timezone('utc'::text, now())
+    p_display_order, p_variation_order, v_branch_slugs, timezone('utc'::text, now())
   )
   ON CONFLICT (id) DO UPDATE SET
     category_id = EXCLUDED.category_id,
@@ -2222,6 +2273,7 @@ BEGIN
     is_promotion = EXCLUDED.is_promotion,
     display_order = EXCLUDED.display_order,
     variation_order = CASE WHEN p_variation_order IS NULL THEN public.products.variation_order ELSE EXCLUDED.variation_order END,
+    branch_slugs = CASE WHEN p_branch_slugs IS NULL THEN public.products.branch_slugs ELSE EXCLUDED.branch_slugs END,
     updated_at = timezone('utc'::text, now());
 
   RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);
@@ -3909,6 +3961,408 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_delete_staff_account(UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_delete_staff_account(UUID, UUID) TO authenticated, service_role;
+
+-- ==============================================================================
+-- 20 quinquies. V5.14 : ALERTES DE NOUVELLES COMMANDES (sonnerie + notifications du téléphone)
+--   * orders.received_at / received_by : « réception confirmée » par le personnel (bouton de la page
+--     Commandes). Distinct du statut de traitement (en attente, confirmée, …).
+--   * restaurants.order_alert_enabled / order_alert_sound : Paramètres → Entreprise → Alertes.
+--   * Notifications push : abonnements des appareils du personnel (push_subscriptions), file d'envoi
+--     (push_queue) et configuration privée (push_config : adresse d'envoi + clés VAPID). Aucune de ces
+--     tables n'est lisible depuis le site : tout passe par les fonctions ci-dessous.
+-- ==============================================================================
+
+-- Réception des commandes. À la création de la colonne, l'historique est marqué « reçu » (aucune
+-- sonnerie pour les anciennes commandes) ; ensuite, plus jamais modifié par ce script.
+DO $orders_received$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'received_at'
+  ) THEN
+    ALTER TABLE public.orders ADD COLUMN received_at TIMESTAMPTZ;
+    UPDATE public.orders SET received_at = created_at WHERE received_at IS NULL;
+  END IF;
+END $orders_received$;
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS received_by UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_orders_unreceived ON public.orders (restaurant_id) WHERE received_at IS NULL;
+
+-- Réglages de l'alerte (Paramètres → Entreprise, tout en bas)
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS order_alert_enabled BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS order_alert_sound TEXT NOT NULL DEFAULT 'sonnerie';
+DO $order_alert_sound$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'restaurants_order_alert_sound_check') THEN
+    ALTER TABLE public.restaurants ADD CONSTRAINT restaurants_order_alert_sound_check
+      CHECK (order_alert_sound IN ('sonnerie', 'alarme', 'carillon'));
+  END IF;
+END $order_alert_sound$;
+
+-- pg_net : envoi de la requête « nouvelle commande » vers le site (route /api/order-push), après la
+-- validation de la commande. Sans pg_net, la sonnerie dans l'administration fonctionne quand même.
+DO $pg_net$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'Extension pg_net indisponible : les notifications push ne seront pas envoyées (%).', SQLERRM;
+END $pg_net$;
+
+-- Configuration privée (une seule ligne). Renseignée une fois depuis l'éditeur SQL de Supabase :
+--   UPDATE public.push_config SET webhook_url = 'https://<site>/api/order-push',
+--     vapid_public_key = '…', vapid_private_key = '…', vapid_subject = 'mailto:…' WHERE id = 1;
+-- Ne jamais mettre ces clés dans le code ni sur GitHub.
+CREATE TABLE IF NOT EXISTS public.push_config (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  webhook_url TEXT,
+  vapid_public_key TEXT,
+  vapid_private_key TEXT,
+  vapid_subject TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO public.push_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- Appareils du personnel abonnés aux notifications (un abonnement = un navigateur / une application)
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  restaurant_id UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_restaurant ON public.push_subscriptions (restaurant_id);
+
+-- File d'envoi : un jeton unique et à usage unique par notification (commande ou test)
+CREATE TABLE IF NOT EXISTS public.push_queue (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  restaurant_id UUID NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  order_id UUID UNIQUE REFERENCES public.orders(id) ON DELETE CASCADE,
+  target_user UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  token UUID NOT NULL DEFAULT gen_random_uuid(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claimed_at TIMESTAMPTZ
+);
+
+ALTER TABLE public.push_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.push_queue ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.push_config FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.push_subscriptions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.push_queue FROM PUBLIC, anon, authenticated;
+
+-- Envoie la requête « notification » vers le site (jamais bloquant pour la commande)
+CREATE OR REPLACE FUNCTION public.send_push_request(p_queue_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_url TEXT;
+  v_token UUID;
+BEGIN
+  SELECT webhook_url INTO v_url FROM public.push_config WHERE id = 1;
+  SELECT token INTO v_token FROM public.push_queue WHERE id = p_queue_id;
+  IF coalesce(v_url, '') = '' OR v_token IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_net') THEN
+    RETURN false;
+  END IF;
+  EXECUTE 'SELECT net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 8000)'
+    USING v_url,
+          jsonb_build_object('id', p_queue_id, 'token', v_token),
+          '{"Content-Type": "application/json"}'::jsonb;
+  RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.send_push_request(UUID) FROM PUBLIC, anon, authenticated;
+
+-- Déclencheur : chaque nouvelle commande = une notification distincte (jamais deux pour la même)
+CREATE OR REPLACE FUNCTION public.queue_order_push()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_queue_id UUID;
+BEGIN
+  BEGIN
+    IF NOT coalesce((SELECT order_alert_enabled FROM public.restaurants WHERE id = NEW.restaurant_id), true) THEN
+      RETURN NEW;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.push_subscriptions WHERE restaurant_id = NEW.restaurant_id) THEN
+      RETURN NEW;
+    END IF;
+
+    DELETE FROM public.push_queue WHERE created_at < now() - interval '2 days';
+    INSERT INTO public.push_queue (restaurant_id, order_id)
+    VALUES (NEW.restaurant_id, NEW.id)
+    ON CONFLICT (order_id) DO NOTHING
+    RETURNING id INTO v_queue_id;
+
+    IF v_queue_id IS NOT NULL THEN
+      PERFORM public.send_push_request(v_queue_id);
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Notification de nouvelle commande non envoyée : %', SQLERRM;
+  END;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.queue_order_push() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_orders_queue_push ON public.orders;
+CREATE TRIGGER trg_orders_queue_push
+  AFTER INSERT ON public.orders
+  FOR EACH ROW EXECUTE FUNCTION public.queue_order_push();
+
+-- Appelée par la route /api/order-push du site avec le jeton reçu : à usage unique, valable 15 minutes.
+-- Renvoie les appareils à prévenir (personnel encore membre du restaurant) et les clés d'envoi.
+CREATE OR REPLACE FUNCTION public.push_claim(p_id UUID, p_token UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_queue RECORD;
+  v_cfg RECORD;
+  v_subs JSONB;
+BEGIN
+  UPDATE public.push_queue
+  SET claimed_at = now()
+  WHERE id = p_id AND token = p_token AND claimed_at IS NULL AND created_at > now() - interval '15 minutes'
+  RETURNING id, restaurant_id, order_id, target_user INTO v_queue;
+
+  IF v_queue.id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT vapid_public_key, vapid_private_key, vapid_subject INTO v_cfg FROM public.push_config WHERE id = 1;
+  IF coalesce(v_cfg.vapid_public_key, '') = '' OR coalesce(v_cfg.vapid_private_key, '') = '' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+  INTO v_subs
+  FROM public.push_subscriptions s
+  JOIN public.restaurant_staff rs ON rs.user_id = s.user_id AND rs.restaurant_id = s.restaurant_id
+  WHERE s.restaurant_id = v_queue.restaurant_id
+    AND (v_queue.target_user IS NULL OR s.user_id = v_queue.target_user);
+
+  RETURN jsonb_build_object(
+    'kind', CASE WHEN v_queue.order_id IS NULL THEN 'test' ELSE 'order' END,
+    'tag', CASE WHEN v_queue.order_id IS NULL THEN 'shakpot-test-' || v_queue.id ELSE 'shakpot-order-' || v_queue.order_id END,
+    'vapid_public_key', v_cfg.vapid_public_key,
+    'vapid_private_key', v_cfg.vapid_private_key,
+    'vapid_subject', coalesce(nullif(v_cfg.vapid_subject, ''), 'mailto:notifications@shakpot.app'),
+    'subscriptions', v_subs
+  );
+END;
+$$;
+
+-- Appareils désinscrits (réponse 404 / 410 du service de notification) : supprimés avec le même jeton
+CREATE OR REPLACE FUNCTION public.push_remove_endpoints(p_id UUID, p_token UUID, p_endpoints TEXT[])
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant UUID;
+  v_count INTEGER;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM public.push_queue
+  WHERE id = p_id AND token = p_token AND claimed_at > now() - interval '15 minutes';
+  IF v_restaurant IS NULL OR p_endpoints IS NULL THEN
+    RETURN 0;
+  END IF;
+  DELETE FROM public.push_subscriptions WHERE restaurant_id = v_restaurant AND endpoint = ANY(p_endpoints);
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.push_claim(UUID, UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.push_remove_endpoints(UUID, UUID, TEXT[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.push_claim(UUID, UUID) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.push_remove_endpoints(UUID, UUID, TEXT[]) TO anon, authenticated, service_role;
+
+-- Clé publique d'abonnement (publique par nature) : NULL tant que les notifications ne sont pas configurées
+CREATE OR REPLACE FUNCTION public.get_push_public_key()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT nullif(vapid_public_key, '') FROM public.push_config
+  WHERE id = 1 AND coalesce(webhook_url, '') <> '' AND coalesce(vapid_private_key, '') <> '';
+$$;
+
+-- Abonnement de CET appareil pour le membre connecté (Admin ou Staff du restaurant)
+CREATE OR REPLACE FUNCTION public.staff_register_push(
+  p_restaurant_id UUID,
+  p_endpoint TEXT,
+  p_p256dh TEXT,
+  p_auth TEXT,
+  p_user_agent TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.is_restaurant_member(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+  END IF;
+  IF coalesce(p_endpoint, '') !~ '^https://' OR length(p_endpoint) > 1000
+     OR coalesce(p_p256dh, '') = '' OR length(p_p256dh) > 200
+     OR coalesce(p_auth, '') = '' OR length(p_auth) > 100 THEN
+    RAISE EXCEPTION 'Abonnement aux notifications invalide.';
+  END IF;
+
+  INSERT INTO public.push_subscriptions (restaurant_id, user_id, endpoint, p256dh, auth, user_agent)
+  VALUES (p_restaurant_id, auth.uid(), p_endpoint, p_p256dh, p_auth, left(p_user_agent, 300))
+  ON CONFLICT (endpoint) DO UPDATE SET
+    restaurant_id = EXCLUDED.restaurant_id,
+    user_id = EXCLUDED.user_id,
+    p256dh = EXCLUDED.p256dh,
+    auth = EXCLUDED.auth,
+    user_agent = EXCLUDED.user_agent,
+    updated_at = now();
+
+  RETURN jsonb_build_object('success', true);
+END;
+$$;
+
+-- Désabonnement de CET appareil (bouton Déconnexion ou désactivation)
+CREATE OR REPLACE FUNCTION public.staff_unregister_push(p_endpoint TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count INTEGER;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM public.push_subscriptions WHERE endpoint = p_endpoint AND user_id = auth.uid();
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN jsonb_build_object('success', true, 'removed', v_count);
+END;
+$$;
+
+-- Notification de test vers les appareils du membre connecté (au plus une toutes les 15 secondes)
+CREATE OR REPLACE FUNCTION public.staff_send_test_push(p_restaurant_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_queue_id UUID;
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.is_restaurant_member(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+  END IF;
+  IF public.get_push_public_key() IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'reason', 'not_configured');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.push_subscriptions WHERE restaurant_id = p_restaurant_id AND user_id = auth.uid()
+  ) THEN
+    RETURN jsonb_build_object('success', false, 'reason', 'no_subscription');
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.push_queue
+    WHERE target_user = auth.uid() AND order_id IS NULL AND created_at > now() - interval '15 seconds'
+  ) THEN
+    RETURN jsonb_build_object('success', false, 'reason', 'too_soon');
+  END IF;
+
+  INSERT INTO public.push_queue (restaurant_id, target_user)
+  VALUES (p_restaurant_id, auth.uid())
+  RETURNING id INTO v_queue_id;
+
+  RETURN jsonb_build_object('success', public.send_push_request(v_queue_id), 'reason', NULL);
+END;
+$$;
+
+-- Confirmation de réception d'UNE commande (Admin ou Staff du restaurant). N'altère pas le statut.
+CREATE OR REPLACE FUNCTION public.staff_acknowledge_order(p_order_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_restaurant UUID;
+  v_received TIMESTAMPTZ;
+BEGIN
+  SELECT restaurant_id INTO v_restaurant FROM public.orders WHERE id = p_order_id;
+  IF v_restaurant IS NULL OR auth.uid() IS NULL OR NOT public.is_restaurant_member(v_restaurant) THEN
+    RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.orders
+  SET received_at = coalesce(received_at, now()),
+      received_by = coalesce(received_by, auth.uid())
+  WHERE id = p_order_id
+  RETURNING received_at INTO v_received;
+
+  RETURN jsonb_build_object('success', true, 'received_at', v_received);
+END;
+$$;
+
+-- Réglages de l'alerte (Paramètres → Entreprise) : Admin / propriétaire uniquement
+CREATE OR REPLACE FUNCTION public.admin_update_order_alerts(
+  p_restaurant_id UUID,
+  p_enabled BOOLEAN,
+  p_sound TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+  IF p_enabled IS NULL OR coalesce(p_sound, '') NOT IN ('sonnerie', 'alarme', 'carillon') THEN
+    RAISE EXCEPTION 'Réglage de sonnerie invalide.';
+  END IF;
+
+  UPDATE public.restaurants
+  SET order_alert_enabled = p_enabled, order_alert_sound = p_sound
+  WHERE id = p_restaurant_id;
+
+  RETURN jsonb_build_object('success', true);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_push_public_key() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.staff_register_push(UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.staff_unregister_push(TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.staff_send_test_push(UUID) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.staff_acknowledge_order(UUID) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_update_order_alerts(UUID, BOOLEAN, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_push_public_key() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.staff_register_push(UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.staff_unregister_push(TEXT) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.staff_send_test_push(UUID) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.staff_acknowledge_order(UUID) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_update_order_alerts(UUID, BOOLEAN, TEXT) TO authenticated, service_role;
 
 -- ==============================================================================
 -- 20 bis. PUBLICATION REALTIME (synchronisation instantanée site ⇄ administration)

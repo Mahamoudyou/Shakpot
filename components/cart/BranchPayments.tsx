@@ -62,15 +62,95 @@ export function BranchPaymentGrid({
   );
 }
 
+/** Conteneur qui défile (le panier) autour d'un élément ; à défaut, la page. */
+function findScrollParent(el: HTMLElement): HTMLElement | null {
+  let node = el.parentElement;
+  while (node) {
+    const { overflowY } = window.getComputedStyle(node);
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/**
+ * V5.14 : amène la carte d'informations de paiement entièrement à l'écran (QR code, code marchand,
+ * bouton Copier, consignes), sans défilement inutile : rien ne bouge si elle est déjà visible.
+ * Si elle est plus haute que l'écran, son haut est aligné en haut (le QR et le code restent visibles).
+ */
+function scrollCardIntoView(card: HTMLElement) {
+  const margin = 16;
+  const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const container = findScrollParent(card);
+  const rect = card.getBoundingClientRect();
+  // Position réelle, même pendant l'animation d'apparition (zoom autour du centre)
+  const height = card.offsetHeight;
+  const center = rect.top + rect.height / 2;
+  const top = center - height / 2;
+  const bottom = top + height;
+
+  const viewTop = container ? container.getBoundingClientRect().top : 0;
+  const viewBottom = container
+    ? container.getBoundingClientRect().top + container.clientHeight
+    : window.innerHeight;
+  const viewHeight = viewBottom - viewTop;
+
+  let delta = 0;
+  if (height + margin * 2 > viewHeight) {
+    delta = top - (viewTop + margin); // trop haute : on aligne son haut
+  } else if (bottom > viewBottom - margin) {
+    delta = bottom - (viewBottom - margin); // dépasse en bas : juste assez pour tout voir
+  } else if (top < viewTop + margin) {
+    delta = top - (viewTop + margin); // cachée en haut
+  }
+  if (Math.abs(delta) < 2) return;
+
+  const behavior: ScrollBehavior = smooth ? "smooth" : "auto";
+  if (container) container.scrollBy({ top: delta, behavior });
+  else window.scrollBy({ top: delta, behavior });
+}
+
 /** Carte affichée quand le client choisit une méthode : QR code, code marchand copiable, consignes. */
-export function PaymentMethodCard({ method }: { method: PaymentMethod }) {
+export function PaymentMethodCard({
+  method,
+  scrollSignal = 0,
+}: {
+  method: PaymentMethod;
+  /** Incrémenté à chaque choix d'une méthode par le client : la carte vient alors se placer à l'écran. */
+  scrollSignal?: number;
+}) {
   const { t } = useI18n();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
+
+  // Défilement automatique après le choix de la méthode (attend la mise en page, puis l'image du QR)
+  useEffect(() => {
+    if (!scrollSignal) return;
+    const card = cardRef.current;
+    if (!card) return;
+    let cancelled = false;
+    const run = () => {
+      if (!cancelled && cardRef.current) scrollCardIntoView(cardRef.current);
+    };
+    const frame = requestAnimationFrame(() => requestAnimationFrame(run));
+    // Les images (QR, logo) peuvent changer la hauteur une fois chargées : nouveau réglage, une seule fois
+    const pending = Array.from(card.querySelectorAll("img")).filter((img) => !img.complete);
+    const started = Date.now();
+    const onLoad = () => {
+      if (Date.now() - started < 2500) run();
+    };
+    pending.forEach((img) => img.addEventListener("load", onLoad, { once: true }));
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      pending.forEach((img) => img.removeEventListener("load", onLoad));
+    };
+  }, [scrollSignal]);
 
   const handleCopy = async () => {
     const ok = await copyText(method.merchantCode);
@@ -82,7 +162,10 @@ export function PaymentMethodCard({ method }: { method: PaymentMethod }) {
   const isCash = method.type === "cash_on_delivery";
 
   return (
-    <div className="rounded-2xl border-2 border-primary-500/40 bg-surface p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+    <div
+      ref={cardRef}
+      className="rounded-2xl border-2 border-primary-500/40 bg-surface p-4 space-y-4 animate-in fade-in zoom-in-95 duration-200"
+    >
       <div className="flex items-center gap-3">
         {method.logoUrl && (
           // eslint-disable-next-line @next/next/no-img-element

@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { AdminSessionProvider, AdminUser, ROLE_LABELS } from "@/components/admin/AdminSession";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { disableDevicePush } from "@/lib/orderAlerts";
 
 type SessionState =
   | { status: "loading" }
@@ -96,6 +97,8 @@ export default function AdminLayout({
 
   const handleSignOut = async () => {
     if (isSupabaseConfigured()) {
+      // V5.14 : plus aucune notification de commande sur cet appareil après la déconnexion
+      await disableDevicePush(false);
       await createClient().auth.signOut();
     }
     router.replace("/admin/login");

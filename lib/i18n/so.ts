@@ -77,6 +77,9 @@ export const so: Dictionary = {
     errorOutOfStock: "Cuntadan hadda way dhammaatay, lama dalban karo.",
     errorChooseBranch: "Fadlan dooro laanta diyaarinaysa dalabkaaga.",
     errorInvalidBranch: "Fadlan dooro laan sax ah.",
+    notAvailableInBranch: (branch: string) => `Badeecadan laga heli maayo laanta ${branch}.`,
+    notAvailableAnywhere: "Badeecadan hadda laga heli maayo laan furan oo kale.",
+    availableOnlyIn: "Waxaa laga heli karaa oo keliya laamaha hoose.",
     errorMissingChoices: (groups: string) =>
       `Fadlan samee doorashadaada: “${groups}” ka hor intaadan dambiisha ku darin.`,
     errorAddFailed: "Alaabtan lama dari karo: dhammaan alaabtu waa inay ka yimaadaan isla laanta.",
@@ -196,6 +199,8 @@ export const so: Dictionary = {
       `Laanta ${branch} ma bixiso gaarsiin. Fadlan dooro nooc kale oo dalab ah.`,
     branchUnavailable: (branch: string) =>
       `Laanta ${branch} hadda lama heli karo. Madhi dambiishaada, kadibna dooro laan kale.`,
+    itemsUnavailableInBranch: (products: string, branch: string) =>
+      `Badeecadahan laga heli maayo laanta ${branch}: ${products}. Ka saar dambiishaada si aad u sii wadato.`,
     selectZone: "-- Dooro aagga gaarsiinta --",
     zonesServedBy: "Aagagga ay laantu u adeegto",
     address: "Cinwaanka saxda ah ama calaamad",

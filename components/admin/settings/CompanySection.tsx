@@ -26,6 +26,7 @@ import {
 import { generateUUID } from "@/lib/uuid";
 import type { SettingsSectionProps } from "./settingsSections";
 import { BranchServicesPanel } from "./BranchServicesPanel";
+import { OrderAlertsPanel } from "./OrderAlertsPanel";
 
 const inputClass =
   "w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition-shadow disabled:opacity-60 disabled:cursor-not-allowed";
@@ -562,6 +563,9 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
 
       {/* ==================== OPTIONS DE SERVICE (par branche, enregistrement séparé) ==================== */}
       <BranchServicesPanel canEdit={canEdit} onNotify={onNotify} />
+
+      {/* V5.14 : sonnerie et notifications des nouvelles commandes (tout en bas) */}
+      <OrderAlertsPanel canEdit={canEdit} onNotify={onNotify} />
     </div>
   );
 }

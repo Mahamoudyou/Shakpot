@@ -14,9 +14,11 @@ import {
   Package,
   Upload,
   ImageIcon,
-  Loader2
+  Loader2,
+  MapPin
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
+import { useDelivery } from "@/lib/context/DeliveryContext";
 import { uploadProductImage } from "@/lib/supabase/storage";
 import {
   DISPLAY_ORDER_MAX,
@@ -50,6 +52,9 @@ export function MenuTab({
   readOnly = false,
 }: MenuTabProps) {
   const { price: formatAmount, symbol } = useAdminCurrency();
+  // V5.14 : branches du restaurant (Supabase), pour la disponibilité du produit par branche
+  const { branches } = useDelivery();
+  const allBranchIds = useMemo(() => branches.map((b) => b.id), [branches]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
 
@@ -76,6 +81,8 @@ export function MenuTab({
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isAvailable, setIsAvailable] = useState(true);
+  // Branches cochées (slugs) où le produit peut être commandé
+  const [branchSlugs, setBranchSlugs] = useState<string[]>([]);
   const [formError, setFormError] = useState("");
 
   // Modal Suppression
@@ -97,6 +104,7 @@ export function MenuTab({
     setSelectedImageFile(null);
     setImagePreviewUrl("");
     setIsAvailable(true);
+    setBranchSlugs(allBranchIds);
     setFormError("");
     setIsModalOpen(true);
   };
@@ -119,6 +127,11 @@ export function MenuTab({
     setSelectedImageFile(null);
     setImagePreviewUrl(p.image_url || "");
     setIsAvailable(p.is_available !== false);
+    setBranchSlugs(
+      p.branch_slugs && p.branch_slugs.length > 0
+        ? allBranchIds.filter((id) => p.branch_slugs!.includes(id))
+        : allBranchIds
+    );
     setFormError("");
     setIsModalOpen(true);
   };
@@ -186,6 +199,14 @@ export function MenuTab({
       setFormError(`L'ordre d'affichage doit être un nombre entier entre 1 et ${DISPLAY_ORDER_MAX} (ou rester vide).`);
       return;
     }
+    // Disponibilité par branche : au moins une branche (toutes cochées = disponible partout)
+    const finalBranchSlugs = allBranchIds.filter((id) => branchSlugs.includes(id));
+    if (allBranchIds.length > 0 && finalBranchSlugs.length === 0) {
+      setModalTab("basic");
+      setFormError("Sélectionnez au moins une branche où le produit est disponible.");
+      return;
+    }
+    const branchSlugsToSave = allBranchIds.length > 0 ? finalBranchSlugs : null;
 
     // Ordre des variantes : uniquement les groupes applicables à la catégorie choisie
     const finalVariationOrder: Record<string, number> = {};
@@ -238,6 +259,7 @@ export function MenuTab({
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
         display_order: finalDisplayOrder,
         variation_order: finalVariationOrder,
+        branch_slugs: branchSlugsToSave,
       });
     } else {
       onAddProduct({
@@ -252,6 +274,7 @@ export function MenuTab({
         promotion_price: isPromotion && promotionPrice > 0 ? Number(promotionPrice) : null,
         display_order: finalDisplayOrder,
         variation_order: finalVariationOrder,
+        branch_slugs: branchSlugsToSave,
       });
     }
 
@@ -405,6 +428,21 @@ export function MenuTab({
                   <p className="text-xs text-muted mb-4 line-clamp-2 flex-1">
                     {product.description || "Aucune description fournie pour ce plat."}
                   </p>
+
+                  {product.branch_slugs &&
+                    product.branch_slugs.length > 0 &&
+                    branches.length > 0 &&
+                    !allBranchIds.every((id) => product.branch_slugs!.includes(id)) && (
+                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-3 flex items-center gap-1 line-clamp-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {branches
+                          .filter((b) => product.branch_slugs!.includes(b.id))
+                          .map((b) => b.name)
+                          .join(", ") || "Aucune branche"}
+                      </span>
+                    </p>
+                  )}
 
                   {/* Ligne inférieure : Statut en stock & Actions (Crayon vert & Poubelle rouge comme Image 3) */}
                   <div className="flex items-center justify-between pt-3 border-t border-border mt-auto">
@@ -622,6 +660,55 @@ export function MenuTab({
                       </p>
                     </div>
                   </div>
+
+                  {/* V5.14 : branches où le produit est disponible */}
+                  {branches.length > 0 && (
+                    <div>
+                      <label className="text-xs font-semibold text-foreground mb-1.5 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                        Disponible dans les branches *
+                      </label>
+                      <div className="rounded-xl border border-border bg-surface p-3 space-y-2">
+                        <label className="flex items-center gap-2.5 cursor-pointer text-sm font-bold text-foreground">
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                            checked={allBranchIds.every((id) => branchSlugs.includes(id))}
+                            onChange={(e) => setBranchSlugs(e.target.checked ? allBranchIds : [])}
+                          />
+                          Toutes les branches
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border">
+                          {branches.map((b) => (
+                            <label
+                              key={b.id}
+                              className="flex items-center gap-2.5 cursor-pointer text-sm font-semibold text-foreground"
+                            >
+                              <input
+                                type="checkbox"
+                                className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                                checked={branchSlugs.includes(b.id)}
+                                onChange={(e) =>
+                                  setBranchSlugs((prev) =>
+                                    e.target.checked
+                                      ? allBranchIds.filter((id) => id === b.id || prev.includes(id))
+                                      : prev.filter((id) => id !== b.id)
+                                  )
+                                }
+                              />
+                              <span className="truncate">{b.name}</span>
+                              {!b.isActive && (
+                                <span className="text-[10px] font-bold uppercase text-muted">(inactive)</span>
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted mt-1.5">
+                        Le produit reste visible sur l’accueil ; le client ne peut le commander que dans les branches cochées.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Nom du produit */}
                   <div>

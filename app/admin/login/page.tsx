@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Lock, Mail, ArrowLeft } from "lucide-react";
@@ -8,6 +8,7 @@ import { Lock, Mail, ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { disableDevicePush } from "@/lib/orderAlerts";
 
 function translateAuthError(message: string): string {
   const m = message.toLowerCase();
@@ -27,7 +28,18 @@ export default function AdminLoginPage() {
   const supabaseReady = isSupabaseConfigured();
   const { settings } = useSiteSettings();
 
-  const handleLogin = async (e: React.SubmitEvent<HTMLFormElement>) => {
+  // V5.14 : personne n'est connecté sur cet appareil → aucune notification de commande ne doit
+  // continuer d'arriver (session expirée, déconnexion depuis un autre onglet…)
+  useEffect(() => {
+    if (!supabaseReady) return;
+    void createClient()
+      .auth.getSession()
+      .then(({ data }) => {
+        if (!data.session) void disableDevicePush(false);
+      });
+  }, [supabaseReady]);
+
+  const handleLogin =async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 

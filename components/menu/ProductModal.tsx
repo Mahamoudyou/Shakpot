@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import { X, Plus, Minus, MapPin, ShoppingBag, Check, AlertCircle, Lock } from "lucide-react";
-import { Product, SelectedOption, VariationGroup } from "@/types";
+import { Product, SelectedOption, VariationGroup, productAvailableInBranch } from "@/types";
 import { useCart } from "@/lib/context/CartContext";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { useDelivery } from "@/lib/context/DeliveryContext";
@@ -68,6 +68,16 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   if (!isOpen || !product) return null;
 
   const isAvailable = product.is_available !== false;
+
+  // V5.14 : seules les branches où CE produit est disponible peuvent être choisies
+  const productBranches = activeBranches.filter((b) => productAvailableInBranch(product, b.id));
+  const isRestricted = productBranches.length < activeBranches.length;
+  const lockedBranchUnavailable = Boolean(lockedBranch && !productAvailableInBranch(product, lockedBranch.id));
+  const noBranchAvailable = productBranches.length === 0;
+  const canOrderHere = isAvailable && !lockedBranchUnavailable && !noBranchAvailable;
+  // Une seule branche possible (et aucun panier en cours) : présélectionnée
+  const effectiveBranch =
+    selectedBranch || (!lockedBranch && productBranches.length === 1 ? productBranches[0].id : "");
 
   // Calcul du prix unitaire dynamique avec les prix réels des variations + règle des sauces
   // Prix de base : prix promotionnel uniquement si la promotion est active (règle identique au serveur)
@@ -174,12 +184,20 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     }
 
     // 2. Vérification de la branche
-    if (!selectedBranch) {
+    if (lockedBranch && lockedBranchUnavailable) {
+      setValidationError(t.product.notAvailableInBranch(lockedBranch.name));
+      return;
+    }
+    if (noBranchAvailable) {
+      setValidationError(t.product.notAvailableAnywhere);
+      return;
+    }
+    if (!effectiveBranch) {
       setValidationError(t.product.errorChooseBranch);
       return;
     }
 
-    const branchObj = activeBranches.find((b) => b.id === selectedBranch);
+    const branchObj = productBranches.find((b) => b.id === effectiveBranch);
     if (!branchObj) {
       setValidationError(t.product.errorInvalidBranch);
       return;
@@ -411,9 +429,12 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 <RequiredDot />
               </label>
             </div>
-            <div className={`grid gap-2 ${activeBranches.length === 1 ? "grid-cols-1" : activeBranches.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
-              {activeBranches.map((branch) => {
-                const isSelected = selectedBranch === branch.id;
+            {isRestricted && !noBranchAvailable && (
+              <p className="text-[11px] text-muted mb-2">{t.product.availableOnlyIn}</p>
+            )}
+            <div className={`grid gap-2 ${productBranches.length === 1 ? "grid-cols-1" : productBranches.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
+              {productBranches.map((branch) => {
+                const isSelected = effectiveBranch === branch.id;
                 const isDisabled = Boolean(lockedBranch && lockedBranch.id !== branch.id);
                 return (
                   <button
@@ -436,7 +457,18 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
               })}
             </div>
 
-            {lockedBranch && (
+            {(noBranchAvailable || lockedBranchUnavailable) && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2 mt-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>
+                  {lockedBranch && lockedBranchUnavailable
+                    ? t.product.notAvailableInBranch(lockedBranch.name)
+                    : t.product.notAvailableAnywhere}
+                </span>
+              </div>
+            )}
+
+            {lockedBranch && !lockedBranchUnavailable && (
               <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-500/30 rounded-xl px-3 py-2 mt-2.5 leading-relaxed">
                 {t.product.branchLocked(lockedBranch.name)}
               </p>
@@ -600,7 +632,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
           <button
             type="button"
             onClick={handleAddToCart}
-            disabled={!isAvailable || isAdded}
+            disabled={!canOrderHere || isAdded}
             className={`w-full py-4 px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-xl transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${
               !isAvailable
                 ? "bg-muted text-muted-foreground shadow-none"

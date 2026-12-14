@@ -40,6 +40,7 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
     (m) => `The “${({ Livraison: "Delivery", "Sur place": "Dine in", "À emporter": "Takeaway" } as Record<string, string>)[m[1]] ?? m[1]}” order type is not available at the moment.`,
   ],
   [/^La livraison n'est pas disponible pour la branche (.+?)\.?$/, (m) => `Delivery is not available for the ${m[1]} branch.`],
+  [/^Le produit « (.+) » n'est pas disponible dans la branche (.+?)\.?$/, (m) => `The product “${m[1]}” is not available at the ${m[2]} branch.`],
   [/^La branche est obligatoire pour une commande en livraison/, () => "A branch is required for delivery orders."],
   [/^Le numéro de téléphone du client est obligatoire\.?$/, () => "The customer's phone number is required."],
   [/^Numéro de téléphone invalide\.?$/, () => "Invalid phone number."],

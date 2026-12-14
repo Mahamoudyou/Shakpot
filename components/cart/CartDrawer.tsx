@@ -27,7 +27,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { useCart, ORDER_SENT_KEY } from "@/lib/context/CartContext";
-import { OrderMode } from "@/types";
+import { OrderMode, productAvailableInBranch } from "@/types";
+import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import type { Json } from "@/types/database.types";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
@@ -126,6 +127,8 @@ export function CartDrawer() {
 
   // Mode de paiement sélectionné : AUCUNE présélection par défaut
   const [selectedPayment, setSelectedPayment] = useState("");
+  // V5.14 : incrémenté à chaque choix d'une méthode → la carte d'informations défile à l'écran
+  const [paymentScrollSignal, setPaymentScrollSignal] = useState(0);
 
   // Gestion des erreurs de validation
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -162,6 +165,24 @@ export function CartDrawer() {
     new Set(items.map((it) => normalizeBranchSlug(it.branch?.id || it.branch?.name)).filter(Boolean))
   );
   const hasMixedBranches = uniqueBranches.length > 1;
+
+  // V5.14 : articles dont le produit n'est (plus) disponible dans la branche du panier
+  // (contrôlé avec le menu à jour ; le serveur refuse de toute façon la commande)
+  const { products: liveProducts } = useRestaurantData();
+  const branchBlockedNames = Array.from(
+    new Set(
+      items
+        .filter((it) => {
+          const live = liveProducts.find((p) => p.id === it.product.id);
+          return Boolean(live && cartBranchId && !productAvailableInBranch(live, cartBranchId));
+        })
+        .map((it) => it.product.name)
+    )
+  );
+  const branchBlockedMessage =
+    branchBlockedNames.length > 0
+      ? t.cart.itemsUnavailableInBranch(branchBlockedNames.join(", "), primaryBranch.name)
+      : "";
 
   // Moyens de paiement : dès que le restaurant a configuré ses méthodes (Administration → Paiements),
   // seules celles de la branche du panier sont proposées ; jamais celles d'une autre branche.
@@ -288,6 +309,7 @@ export function CartDrawer() {
   // Navigation contrôlée avec réinitialisation du défilement
   const navigateToStep = (newStep: "cart" | "mode" | "summary") => {
     setStep(newStep);
+    setPaymentScrollSignal(0);
     setFormErrors({});
     setPaymentError("");
     setWhatsappBranchError("");
@@ -304,6 +326,11 @@ export function CartDrawer() {
     if (branchUnavailable) {
       errors.orderMode = t.cart.branchUnavailable(primaryBranch.name);
       setFormErrors(errors);
+      return false;
+    }
+
+    if (branchBlockedMessage) {
+      setWhatsappBranchError(branchBlockedMessage);
       return false;
     }
 
@@ -367,6 +394,10 @@ export function CartDrawer() {
     }
     if (branchUnavailable || !liveBranch) {
       setWhatsappBranchError(t.cart.branchUnavailable(primaryBranch.name));
+      return;
+    }
+    if (branchBlockedMessage) {
+      setWhatsappBranchError(branchBlockedMessage);
       return;
     }
     if (orderMode === "livraison" && !selectedZone) {
@@ -648,6 +679,14 @@ export function CartDrawer() {
               <span>
                 {t.cart.mixedBranches}
               </span>
+            </div>
+          )}
+
+          {/* V5.14 : produit non disponible dans la branche du panier */}
+          {branchBlockedMessage && items.length > 0 && !isOrderSubmitted && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs flex items-start gap-2 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{branchBlockedMessage}</span>
             </div>
           )}
 
@@ -1393,9 +1432,12 @@ export function CartDrawer() {
                       onSelect={(id) => {
                         setSelectedPayment(id);
                         setPaymentError("");
+                        setPaymentScrollSignal((n) => n + 1);
                       }}
                     />
-                    {selectedCustomPayment && <PaymentMethodCard method={selectedCustomPayment} />}
+                    {selectedCustomPayment && (
+                      <PaymentMethodCard method={selectedCustomPayment} scrollSignal={paymentScrollSignal} />
+                    )}
                   </>
                 )}
 
@@ -1563,7 +1605,8 @@ export function CartDrawer() {
               <button
                 type="button"
                 onClick={() => navigateToStep("mode")}
-                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                disabled={Boolean(branchBlockedMessage)}
+                className="w-full py-3.5 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-primary-600/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
               >
                 <span>{t.cart.checkout}</span>
                 <ArrowRight className="w-4 h-4" />

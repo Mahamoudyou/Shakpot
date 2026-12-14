@@ -77,6 +77,9 @@ export const am: Dictionary = {
     errorOutOfStock: "ይህ ምግብ ለጊዜው አልቋል፤ ሊታዘዝ አይችልም።",
     errorChooseBranch: "ትዕዛዝዎ በየትኛው ቅርንጫፍ እንዲዘጋጅ ይምረጡ።",
     errorInvalidBranch: "እባክዎ ትክክለኛ ቅርንጫፍ ይምረጡ።",
+    notAvailableInBranch: (branch: string) => `ይህ ምርት በ${branch} ቅርንጫፍ አይገኝም።`,
+    notAvailableAnywhere: "ይህ ምርት በአሁኑ ጊዜ በየትኛውም ክፍት ቅርንጫፍ አይገኝም።",
+    availableOnlyIn: "ከታች ባሉት ቅርንጫፎች ብቻ ይገኛል።",
     errorMissingChoices: (groups: string) => `ወደ ጋሪ ከማከልዎ በፊት ለ«${groups}» ምርጫዎን ያድርጉ።`,
     errorAddFailed: "ይህን ምርት ማከል አልተቻለም፤ ሁሉም ዕቃዎች ከአንድ ቅርንጫፍ መሆን አለባቸው።",
     decrease: (name: string) => `${name} ቀንስ`,
@@ -194,6 +197,8 @@ export const am: Dictionary = {
       `ለ${branch} ቅርንጫፍ ማድረስ አይገኝም። እባክዎ ሌላ የትዕዛዝ ዓይነት ይምረጡ።`,
     branchUnavailable: (branch: string) =>
       `${branch} ቅርንጫፍ ከአሁን በኋላ አይገኝም። ጋሪዎን አጽድተው ሌላ ቅርንጫፍ ይምረጡ።`,
+    itemsUnavailableInBranch: (products: string, branch: string) =>
+      `እነዚህ ምርቶች በ${branch} ቅርንጫፍ አይገኙም፦ ${products}። ለመቀጠል ከጋሪዎ ያስወግዷቸው።`,
     selectZone: "-- የማድረሻ አካባቢዎን ይምረጡ --",
     zonesServedBy: "ቅርንጫፉ የሚያደርስባቸው አካባቢዎች",
     address: "ትክክለኛ አድራሻ ወይም ምልክት",

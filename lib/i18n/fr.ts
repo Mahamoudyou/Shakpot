@@ -75,6 +75,9 @@ export const fr = {
     errorOutOfStock: "Ce plat est actuellement en rupture de stock et ne peut pas être commandé.",
     errorChooseBranch: "Veuillez choisir dans quelle branche préparer votre commande.",
     errorInvalidBranch: "Veuillez sélectionner une branche valide.",
+    notAvailableInBranch: (branch: string) => `Ce produit n'est pas disponible dans la branche ${branch}.`,
+    notAvailableAnywhere: "Ce produit n'est disponible dans aucune branche ouverte pour le moment.",
+    availableOnlyIn: "Disponible uniquement dans les branches ci-dessous.",
     errorMissingChoices: (groups: string) =>
       `Veuillez sélectionner votre choix pour : « ${groups} » avant d'ajouter au panier.`,
     errorAddFailed: "Impossible d'ajouter ce produit : tous les articles doivent provenir de la même branche.",
@@ -192,6 +195,8 @@ export const fr = {
       `La livraison n'est pas disponible pour la branche ${branch}. Choisissez un autre mode de commande.`,
     branchUnavailable: (branch: string) =>
       `La branche ${branch} n'est plus disponible. Videz votre panier puis choisissez une autre branche.`,
+    itemsUnavailableInBranch: (products: string, branch: string) =>
+      `Ces produits ne sont pas disponibles dans la branche ${branch} : ${products}. Retirez-les de votre panier pour continuer.`,
     selectZone: "-- Sélectionnez votre zone de livraison --",
     zonesServedBy: "Zones desservies par la branche",
     address: "Adresse ou repère précis",

@@ -233,6 +233,7 @@ function mapProduct(p: ProductRow): Product {
     promotion_price: p.promotion_price,
     display_order: normalizeDisplayOrder(p.display_order),
     variation_order: normalizeVariationOrder(p.variation_order),
+    branch_slugs: Array.isArray(p.branch_slugs) && p.branch_slugs.length > 0 ? p.branch_slugs : null,
   };
 }
 
@@ -547,6 +548,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
             variations.some((v) => v.id === id)
           )
         ),
+        // Branches cochées dans le formulaire (toutes cochées → enregistré « toutes les branches »).
+        // null = ne pas modifier (ex. autres actions sur un produit disponible partout).
+        p_branch_slugs: p.branch_slugs ?? null,
       })
     );
 

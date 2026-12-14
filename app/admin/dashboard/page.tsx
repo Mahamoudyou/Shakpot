@@ -30,6 +30,8 @@ import { SettingsTab } from "@/components/admin/settings/SettingsTab";
 import { PaymentsTab } from "@/components/admin/PaymentsTab";
 import { StaffTab } from "@/components/admin/StaffTab";
 import { useAdminSession, canManageMenu } from "@/components/admin/AdminSession";
+import { OrderAlertsProvider } from "@/components/admin/OrderAlerts";
+import { disableDevicePush } from "@/lib/orderAlerts";
 
 type MainTab = "dashboard" | "orders" | "products" | "payments" | "staff" | "settings";
 type ProductSubTab = "categories" | "variations" | "menu";
@@ -91,10 +93,14 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Déconnexion
+  // Déconnexion : d'abord plus aucune notification de commande sur cet appareil (V5.14), puis fin de session
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
     try {
       if (isSupabaseConfigured()) {
+        await disableDevicePush(false);
         await createClient().auth.signOut();
       }
     } finally {
@@ -167,6 +173,11 @@ export default function AdminDashboardPage() {
   };
 
   return (
+    <OrderAlertsProvider
+      onOpenOrders={() => setActiveTab("orders")}
+      ordersTabActive={activeTab === "orders"}
+      suspended={isLoggingOut}
+    >
     <div className="container mx-auto px-4 py-8">
 
       {/* Toast de confirmation / d'erreur */}
@@ -231,6 +242,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
+                disabled={isLoggingOut}
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
               >
                 <LogOut className="w-5 h-5" />
@@ -433,5 +445,6 @@ export default function AdminDashboardPage() {
       </div>
 
     </div>
+    </OrderAlertsProvider>
   );
 }

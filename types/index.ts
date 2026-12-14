@@ -22,7 +22,19 @@ export type Product = {
   display_order?: number | null;
   /** Rang des groupes de variantes sur la fiche de CE produit : { idGroupe: 1, … } (V5.11). */
   variation_order?: Record<string, number> | null;
+  /** Branches (slugs) où le produit est disponible. null / absent = toutes les branches (V5.14). */
+  branch_slugs?: string[] | null;
 };
+
+/** Le produit peut-il être commandé dans cette branche ? (null / absent = toutes les branches) */
+export function productAvailableInBranch(
+  product: Pick<Product, "branch_slugs">,
+  branchId: string | null | undefined
+): boolean {
+  if (!product.branch_slugs || product.branch_slugs.length === 0) return true;
+  if (!branchId) return true;
+  return product.branch_slugs.includes(branchId.trim().toLowerCase());
+}
 
 export interface OptionItem {
   id: string;

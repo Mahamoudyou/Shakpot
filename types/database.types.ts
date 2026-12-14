@@ -72,6 +72,8 @@ export interface Database {
           google_site_verification: string | null
           home_delivery: Json | null
           language_scopes: Json | null
+          order_alert_enabled: boolean
+          order_alert_sound: string
         }
         Insert: {
           id?: string
@@ -304,6 +306,7 @@ export interface Database {
           is_promotion: boolean
           display_order: number | null
           variation_order: Json | null
+          branch_slugs: string[] | null
           created_at: string
           updated_at: string
         }
@@ -439,6 +442,8 @@ export interface Database {
           guest_token: string
           branch_slug: string | null
           branch_name: string | null
+          received_at: string | null
+          received_by: string | null
           created_at: string
           updated_at: string | null
         }
@@ -675,8 +680,64 @@ export interface Database {
           p_is_promotion?: boolean
           p_display_order?: number | null
           p_variation_order?: Json | null
+          p_branch_slugs?: string[] | null
         }
         Returns: Json
+      }
+      staff_acknowledge_order: {
+        Args: {
+          p_order_id: string
+        }
+        Returns: Json
+      }
+      admin_update_order_alerts: {
+        Args: {
+          p_restaurant_id: string
+          p_enabled: boolean
+          p_sound: string
+        }
+        Returns: Json
+      }
+      get_push_public_key: {
+        Args: Record<PropertyKey, never>
+        Returns: string | null
+      }
+      staff_register_push: {
+        Args: {
+          p_restaurant_id: string
+          p_endpoint: string
+          p_p256dh: string
+          p_auth: string
+          p_user_agent?: string | null
+        }
+        Returns: Json
+      }
+      staff_unregister_push: {
+        Args: {
+          p_endpoint: string
+        }
+        Returns: Json
+      }
+      staff_send_test_push: {
+        Args: {
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      push_claim: {
+        Args: {
+          p_id: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      push_remove_endpoints: {
+        Args: {
+          p_id: string
+          p_token: string
+          p_endpoints: string[]
+        }
+        Returns: number
       }
       admin_delete_product: {
         Args: {

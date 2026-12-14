@@ -76,6 +76,9 @@ export const en: Dictionary = {
     errorOutOfStock: "This dish is currently out of stock and cannot be ordered.",
     errorChooseBranch: "Please choose which branch should prepare your order.",
     errorInvalidBranch: "Please select a valid branch.",
+    notAvailableInBranch: (branch: string) => `This product is not available at the ${branch} branch.`,
+    notAvailableAnywhere: "This product is not available at any open branch right now.",
+    availableOnlyIn: "Only available at the branches below.",
     errorMissingChoices: (groups: string) =>
       `Please make your choice for: “${groups}” before adding to the cart.`,
     errorAddFailed: "Unable to add this product: all items must come from the same branch.",
@@ -193,6 +196,8 @@ export const en: Dictionary = {
       `Delivery is not available for the ${branch} branch. Please choose another order type.`,
     branchUnavailable: (branch: string) =>
       `The ${branch} branch is no longer available. Please empty your cart and choose another branch.`,
+    itemsUnavailableInBranch: (products: string, branch: string) =>
+      `These products are not available at the ${branch} branch: ${products}. Remove them from your cart to continue.`,
     selectZone: "-- Select your delivery area --",
     zonesServedBy: "Areas served by the branch",
     address: "Exact address or landmark",
