@@ -81,6 +81,17 @@ export const om: Dictionary = {
     notAvailableAnywhere: "Oomishni kun amma damee banaa kamiyyuu keessatti hin argamu.",
     branchClosed: (branch: string) => `Dameen ${branch} yeroo ammaa cufaadha.`,
     branchClosedShort: "Cufaa",
+    // Disponibilité programmée (V5.16)
+    scheduleTime: (time: string) => time,
+    scheduleHours: (start: string, end: string) => `${start} hanga ${end} ni argama`,
+    scheduleAllDay: "Guyyaa guutuu ni argama",
+    scheduleVaries: "Sa'aatiin damee irratti hundaa'a",
+    scheduleNext: (when: string) => `Yeroo itti aanu: ${when}`,
+    scheduleOutside: "Oomishni kun yeroo kana hin argamu.",
+    scheduleOutsideBranch: (branch: string) => `Oomishni kun yeroo kana damee ${branch} keessatti hin argamu.`,
+    scheduleNoBranchNow: "Yeroo ammaa dameen oomisha kana qopheessuu danda'u hin jiru.",
+    scheduleBadge: "Amma hin argamu",
+    scheduleButton: "YEROO KANA HIN ARGAMU",
     allBranchesClosed: "Dameewwan oomisha kana dhiheessan hundi yeroo ammaa cufaadha.",
     availableOnlyIn: "Damee armaan gadii qofa keessatti argama.",
     errorMissingChoices: (groups: string) =>
@@ -205,6 +216,8 @@ export const om: Dictionary = {
       `Dameen ${branch} amma hin argamu. Gaarii keessan haqaatii damee biraa filadhaa.`,
     branchClosed: (branch: string) =>
       `Dameen ${branch} yeroo ammaa cufaadha: ajajni ergamuu hin danda'u. Yeroo banamu irra deebi'aa yaalaa, yookaan damee banaa filachuuf gaarii keessan duwwaa godhaa.`,
+    itemsOutsideSchedule: (products: string) =>
+      `Oomishaaleen kunneen yeroo kana hin argaman: ${products}. Itti fufuuf gaarii keessan keessaa haqaa.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Oomishaaleen kunneen damee ${branch} keessatti hin argaman: ${products}. Itti fufuuf gaarii keessan keessaa haqaa.`,
     selectZone: "-- Naannoo dhiyeessii keessanii filadhaa --",

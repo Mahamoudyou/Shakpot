@@ -15,13 +15,18 @@ import {
   Upload,
   ImageIcon,
   Loader2,
-  MapPin
+  MapPin,
+  CalendarClock
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { useDelivery } from "@/lib/context/DeliveryContext";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import type { Translations } from "@/lib/translations";
 import { TranslationsEditor } from "./settings/TranslationFields";
+import { ProductScheduleEditor } from "./ProductScheduleEditor";
+import { ALL_DAYS, ProductSchedule, scheduleError, windowLabel } from "@/lib/productSchedule";
+import { useProductSchedule } from "@/lib/useProductSchedule";
+import { getDictionary } from "@/lib/i18n";
 import { uploadProductImage } from "@/lib/supabase/storage";
 import {
   DISPLAY_ORDER_MAX,
@@ -31,6 +36,9 @@ import {
   normalizeVariationRank,
   variationsForProduct,
 } from "@/lib/productOrder";
+
+// V5.16 : formulaire vierge (aucune heure prédéfinie : le restaurant choisit les siennes)
+const EMPTY_SCHEDULE: ProductSchedule = { enabled: false, days: ALL_DAYS, start: "", end: "", branches: {} };
 
 interface MenuTabProps {
   categories: Category[];
@@ -58,6 +66,7 @@ export function MenuTab({
   // V5.14 : branches du restaurant (Supabase), pour la disponibilité du produit par branche
   const { branches } = useDelivery();
   const { settings } = useSiteSettings();
+  const productSchedule = useProductSchedule();
   const allBranchIds = useMemo(() => branches.map((b) => b.id), [branches]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
@@ -89,6 +98,8 @@ export function MenuTab({
   const [isAvailable, setIsAvailable] = useState(true);
   // Branches cochées (slugs) où le produit peut être commandé
   const [branchSlugs, setBranchSlugs] = useState<string[]>([]);
+  // V5.16 : disponibilité programmée (jours et heures)
+  const [schedule, setSchedule] = useState<ProductSchedule>(EMPTY_SCHEDULE);
   const [formError, setFormError] = useState("");
 
   // Modal Suppression
@@ -112,6 +123,7 @@ export function MenuTab({
     setImagePreviewUrl("");
     setIsAvailable(true);
     setBranchSlugs(allBranchIds);
+    setSchedule(EMPTY_SCHEDULE);
     setFormError("");
     setIsModalOpen(true);
   };
@@ -140,6 +152,7 @@ export function MenuTab({
         ? allBranchIds.filter((id) => p.branch_slugs!.includes(id))
         : allBranchIds
     );
+    setSchedule(p.availability_schedule ?? EMPTY_SCHEDULE);
     setFormError("");
     setIsModalOpen(true);
   };
@@ -216,6 +229,29 @@ export function MenuTab({
     }
     const branchSlugsToSave = allBranchIds.length > 0 ? finalBranchSlugs : null;
 
+    // Disponibilité programmée : horaires propres gardés seulement pour les branches du produit.
+    // Désactivée : anciens réglages conservés pour une prochaine activation (rien si jamais utilisée).
+    const scheduleDraft: ProductSchedule = {
+      ...schedule,
+      branches: Object.fromEntries(Object.entries(schedule.branches).filter(([id]) => finalBranchSlugs.includes(id))),
+    };
+    const scheduleProblem = scheduleError(scheduleDraft, (id) => branches.find((b) => b.id === id)?.name ?? id);
+    if (scheduleProblem) {
+      setModalTab("inventory");
+      setFormError(scheduleProblem);
+      return;
+    }
+    const previousSchedule = editingProduct?.availability_schedule ?? null;
+    const finalSchedule = schedule.enabled
+      ? scheduleDraft
+      : previousSchedule && {
+          ...previousSchedule,
+          enabled: false,
+          branches: Object.fromEntries(
+            Object.entries(previousSchedule.branches).filter(([id]) => allBranchIds.includes(id))
+          ),
+        };
+
     // Ordre des variantes : uniquement les groupes applicables à la catégorie choisie
     const finalVariationOrder: Record<string, number> = {};
     for (const group of applicableVariations) {
@@ -269,6 +305,7 @@ export function MenuTab({
         display_order: finalDisplayOrder,
         variation_order: finalVariationOrder,
         branch_slugs: branchSlugsToSave,
+        availability_schedule: finalSchedule,
       });
     } else {
       onAddProduct({
@@ -285,6 +322,7 @@ export function MenuTab({
         display_order: finalDisplayOrder,
         variation_order: finalVariationOrder,
         branch_slugs: branchSlugsToSave,
+        availability_schedule: finalSchedule,
       });
     }
 
@@ -453,6 +491,28 @@ export function MenuTab({
                       </span>
                     </p>
                   )}
+
+                  {/* V5.16 : disponibilité programmée (état actuel) */}
+                  {(() => {
+                    const info = productSchedule.summary(product);
+                    const config = product.availability_schedule;
+                    if (!info || !config) return null;
+                    const varies = Object.keys(config.branches).length > 0;
+                    return (
+                      <p
+                        className={`text-[11px] font-semibold mb-3 flex items-start gap-1 ${
+                          info.outside ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"
+                        }`}
+                      >
+                        <CalendarClock className="w-3 h-3 shrink-0 mt-0.5" />
+                        <span>
+                          {windowLabel(config, getDictionary("fr"))}
+                          {varies && ", horaires propres dans certaines branches"}
+                          {info.outside && " · hors créneau actuellement"}
+                        </span>
+                      </p>
+                    );
+                  })()}
 
                   {/* Ligne inférieure : Statut en stock & Actions (Crayon vert & Poubelle rouge comme Image 3) */}
                   <div className="flex items-center justify-between pt-3 border-t border-border mt-auto">
@@ -1017,6 +1077,15 @@ export function MenuTab({
                       </span>
                     </div>
                   </div>
+
+                  <ProductScheduleEditor
+                    value={schedule}
+                    branches={branches.filter((b) => branchSlugs.includes(b.id))}
+                    onChange={(next) => {
+                      setSchedule(next);
+                      setFormError("");
+                    }}
+                  />
                 </div>
               )}
 

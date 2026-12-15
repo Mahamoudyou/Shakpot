@@ -312,6 +312,7 @@ export interface Database {
           variation_order: Json | null
           branch_slugs: string[] | null
           description_translations: Json | null
+          availability_schedule: Json | null
           created_at: string
           updated_at: string
         }
@@ -687,6 +688,7 @@ export interface Database {
           p_variation_order?: Json | null
           p_branch_slugs?: string[] | null
           p_description_translations?: Json | null
+          p_availability_schedule?: Json | null
         }
         Returns: Json
       }

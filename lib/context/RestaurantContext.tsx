@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { generateUUID, isUUID } from "@/lib/uuid";
 import { parseTranslations, translationsToPayload } from "@/lib/translations";
+import { parseProductSchedule, productScheduleToPayload } from "@/lib/productSchedule";
 import { normalizeDisplayOrder, normalizeVariationOrder, sortByDisplayOrder } from "@/lib/productOrder";
 
 // ==================== DONNÉES OFFICIELLES PAR DÉFAUT (AVEC UUIDs VALIDES) ====================
@@ -236,6 +237,7 @@ function mapProduct(p: ProductRow): Product {
     display_order: normalizeDisplayOrder(p.display_order),
     variation_order: normalizeVariationOrder(p.variation_order),
     branch_slugs: Array.isArray(p.branch_slugs) && p.branch_slugs.length > 0 ? p.branch_slugs : null,
+    availability_schedule: parseProductSchedule(p.availability_schedule),
   };
 }
 
@@ -555,6 +557,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         p_branch_slugs: p.branch_slugs ?? null,
         // V5.15 : traductions de la description (null = traductions actuelles conservées)
         p_description_translations: p.description_translations ? translationsToPayload(p.description_translations) : null,
+        // V5.16 : disponibilité programmée (null = réglage actuel conservé)
+        p_availability_schedule: p.availability_schedule ? productScheduleToPayload(p.availability_schedule) : null,
       })
     );
 

@@ -64,6 +64,10 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Nombre d'articles excessif/, () => "Too many items (maximum 50 items per order)."],
   [/^Quantité invalide/, () => "Invalid item quantity (must be between 1 and 100)."],
   [/^Le produit « (.+) » est actuellement en rupture de stock/, (m) => `The product “${m[1]}” is currently out of stock.`],
+  [
+    /^Le produit « (.+) » ne peut pas être commandé à cette heure-ci \(horaires : (.+) - (.+)\)/,
+    (m) => `The product “${m[1]}” cannot be ordered at this time (hours: ${m[2]} - ${m[3]}).`,
+  ],
   [/^Produit ID .+ invalide/, () => "A product in your cart is no longer available."],
   [/^L'option « (.+) » n'est pas autorisée pour le produit « (.+) »/, (m) => `The option “${m[1]}” is not allowed for the product “${m[2]}”.`],
   [/^Le groupe de variation « (.+) » n'autorise qu'une seule sélection/, (m) => `The “${m[1]}” choice allows only one selection.`],

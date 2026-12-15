@@ -81,6 +81,17 @@ export const am: Dictionary = {
     notAvailableAnywhere: "ይህ ምርት በአሁኑ ጊዜ በየትኛውም ክፍት ቅርንጫፍ አይገኝም።",
     branchClosed: (branch: string) => `የ${branch} ቅርንጫፍ በአሁኑ ጊዜ ዝግ ነው።`,
     branchClosedShort: "ዝግ ነው",
+    // Disponibilité programmée (V5.16)
+    scheduleTime: (time: string) => time,
+    scheduleHours: (start: string, end: string) => `ከ${start} እስከ ${end} ይገኛል`,
+    scheduleAllDay: "ቀኑን ሙሉ ይገኛል",
+    scheduleVaries: "ሰዓቱ እንደ ቅርንጫፉ ይለያያል",
+    scheduleNext: (when: string) => `ቀጣይ የሚገኝበት ጊዜ፦ ${when}`,
+    scheduleOutside: "ይህ ምርት በዚህ ሰዓት አይገኝም።",
+    scheduleOutsideBranch: (branch: string) => `ይህ ምርት በዚህ ሰዓት በ${branch} ቅርንጫፍ አይገኝም።`,
+    scheduleNoBranchNow: "በአሁኑ ጊዜ ይህን ምርት ማዘጋጀት የሚችል ቅርንጫፍ የለም።",
+    scheduleBadge: "አሁን አይገኝም",
+    scheduleButton: "በዚህ ሰዓት አይገኝም",
     allBranchesClosed: "ይህን ምርት የሚያቀርቡ ሁሉም ቅርንጫፎች በአሁኑ ጊዜ ዝግ ናቸው።",
     availableOnlyIn: "ከታች ባሉት ቅርንጫፎች ብቻ ይገኛል።",
     errorMissingChoices: (groups: string) => `ወደ ጋሪ ከማከልዎ በፊት ለ«${groups}» ምርጫዎን ያድርጉ።`,
@@ -203,6 +214,8 @@ export const am: Dictionary = {
       `${branch} ቅርንጫፍ ከአሁን በኋላ አይገኝም። ጋሪዎን አጽድተው ሌላ ቅርንጫፍ ይምረጡ።`,
     branchClosed: (branch: string) =>
       `የ${branch} ቅርንጫፍ በአሁኑ ጊዜ ዝግ ነው፦ ትዕዛዙን መላክ አይቻልም። ሲከፈት እንደገና ይሞክሩ፣ ወይም ክፍት ቅርንጫፍ ለመምረጥ ጋሪዎን ባዶ ያድርጉ።`,
+    itemsOutsideSchedule: (products: string) =>
+      `እነዚህ ምርቶች በዚህ ሰዓት አይገኙም፦ ${products}። ለመቀጠል ከጋሪዎ ያስወግዷቸው።`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `እነዚህ ምርቶች በ${branch} ቅርንጫፍ አይገኙም፦ ${products}። ለመቀጠል ከጋሪዎ ያስወግዷቸው።`,
     selectZone: "-- የማድረሻ አካባቢዎን ይምረጡ --",

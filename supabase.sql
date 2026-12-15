@@ -1,6 +1,12 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.15 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.16 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.16 :
+--   * Disponibilité programmée des produits : products.availability_schedule (jours, heure de début et
+--     de fin, horaires propres à une branche facultatifs ; NULL = fonction jamais utilisée) ;
+--     admin_upsert_product : p_availability_schedule ; create_order_with_items refuse un produit hors
+--     de son créneau. Indépendant de la rupture de stock (products.is_available).
 --
 -- V5.15 :
 --   * Traductions des contenus saisis par le restaurant : products.description_translations,
@@ -725,6 +731,9 @@ ALTER TABLE public.products ALTER COLUMN price DROP NOT NULL;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS branch_slugs TEXT[];
 -- V5.15 : traductions de la description : {"en":"…","so":"…"}. NULL = aucune (texte d'origine affiché).
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description_translations JSONB;
+-- V5.16 : disponibilité programmée : {"enabled":true,"days":[0..6, 0 = lundi],"start":"10:00","end":"15:00",
+-- "branches":{"<slug>":{"days":[…],"start":"…","end":"…"}}}. NULL ou enabled = false : aucun horaire.
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS availability_schedule JSONB;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_price_non_negative') THEN
     ALTER TABLE public.products ADD CONSTRAINT products_price_non_negative CHECK (price IS NULL OR price >= 0) NOT VALID;
@@ -1040,6 +1049,35 @@ BEGIN
 END;
 $$;
 
+-- V5.16 : disponibilité programmée d'un produit. Horaires propres à la branche s'ils existent, sinon
+-- horaires communs ; même moteur que les horaires d'ouverture (schedule_is_open) : passage de minuit
+-- compris, début = fin = toute la journée. Même règle que lib/productSchedule.ts côté site.
+CREATE OR REPLACE FUNCTION public.product_is_scheduled(p_schedule JSONB, p_branch_slug TEXT, p_local TIMESTAMP)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_window JSONB;
+  v_week JSONB;
+BEGIN
+  IF p_schedule IS NULL OR (p_schedule -> 'enabled') IS DISTINCT FROM 'true'::JSONB THEN
+    RETURN true;
+  END IF;
+  v_window := coalesce(p_schedule -> 'branches' -> p_branch_slug, p_schedule);
+  SELECT jsonb_agg(jsonb_build_object(
+           'closed', NOT coalesce((v_window -> 'days') @> to_jsonb(d), false),
+           'open', v_window ->> 'start',
+           'close', v_window ->> 'end') ORDER BY d)
+  INTO v_week
+  FROM generate_series(0, 6) AS d;
+  RETURN public.schedule_is_open(v_week, p_local);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.product_is_scheduled(JSONB, TEXT, TIMESTAMP) FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.restaurant_closed_reason(p_restaurant_id UUID, p_at TIMESTAMPTZ DEFAULT now())
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -1295,6 +1333,7 @@ DECLARE
   v_has_custom_payments BOOLEAN := false;
   v_payment_method_id UUID := NULL;
   v_payment_branch TEXT := NULL;
+  v_window JSONB; -- V5.16 : créneau de disponibilité du produit dans la branche
 BEGIN
   -- 1. Validation de l'activité du restaurant (+ limites de commande configurées dans l'admin)
   SELECT is_active, order_limit_max, order_limit_period_hours,
@@ -1535,7 +1574,7 @@ BEGIN
     END IF;
 
     -- Récupération officielle du produit dans la base
-    SELECT id, category_id, name, price, is_promotion, promotion_price, is_available, branch_slugs
+    SELECT id, category_id, name, price, is_promotion, promotion_price, is_available, branch_slugs, availability_schedule
     INTO v_product_record
     FROM public.products
     WHERE id = v_product_id AND restaurant_id = p_restaurant_id;
@@ -1552,6 +1591,14 @@ BEGIN
     IF v_branch_slug IS NOT NULL AND v_product_record.branch_slugs IS NOT NULL
        AND NOT (v_branch_slug = ANY(v_product_record.branch_slugs)) THEN
       RAISE EXCEPTION 'Le produit « % » n''est pas disponible dans la branche %.', v_product_record.name, v_branch_name;
+    END IF;
+
+    -- V5.16 : disponibilité programmée, à l'heure du restaurant (rupture de stock et branche fermée
+    -- sont contrôlées avant et restent prioritaires)
+    IF NOT public.product_is_scheduled(v_product_record.availability_schedule, v_branch_slug, now() AT TIME ZONE v_tz) THEN
+      v_window := coalesce(v_product_record.availability_schedule -> 'branches' -> v_branch_slug, v_product_record.availability_schedule);
+      RAISE EXCEPTION 'Le produit « % » ne peut pas être commandé à cette heure-ci (horaires : % - %).',
+        v_product_record.name, v_window ->> 'start', v_window ->> 'end';
     END IF;
 
     -- Prix de base officiel (priorité promotion)
@@ -2339,6 +2386,72 @@ BEGIN
 END;
 $$;
 
+-- V5.16 : contrôle d'un créneau de disponibilité {days, start, end} (usage interne).
+CREATE OR REPLACE FUNCTION public.clean_product_window(p_raw JSONB)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_days JSONB;
+BEGIN
+  IF jsonb_typeof(p_raw) IS DISTINCT FROM 'object' OR jsonb_typeof(p_raw -> 'days') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Disponibilité programmée invalide.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_raw -> 'days') AS e WHERE e::TEXT !~ '^[0-6]$') THEN
+    RAISE EXCEPTION 'Disponibilité programmée : jour invalide.';
+  END IF;
+  SELECT jsonb_agg(DISTINCT e ORDER BY e) INTO v_days FROM jsonb_array_elements(p_raw -> 'days') AS e;
+  IF v_days IS NULL THEN
+    RAISE EXCEPTION 'Disponibilité programmée : choisissez au moins un jour.';
+  END IF;
+  IF public.hhmm_to_minutes(p_raw ->> 'start') IS NULL OR public.hhmm_to_minutes(p_raw ->> 'end') IS NULL THEN
+    RAISE EXCEPTION 'Disponibilité programmée : indiquez une heure de début et une heure de fin.';
+  END IF;
+  RETURN jsonb_build_object('days', v_days, 'start', p_raw ->> 'start', 'end', p_raw ->> 'end');
+END;
+$$;
+
+-- V5.16 : disponibilité programmée complète. NULL ou {} = NULL. Les branches citées doivent appartenir
+-- au même restaurant.
+CREATE OR REPLACE FUNCTION public.clean_product_schedule(p_raw JSONB, p_restaurant_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_out JSONB;
+  v_slug TEXT;
+  v_value JSONB;
+  v_branches JSONB := '{}'::JSONB;
+BEGIN
+  IF p_raw IS NULL OR p_raw = '{}'::JSONB OR jsonb_typeof(p_raw) = 'null' THEN
+    RETURN NULL;
+  END IF;
+  v_out := public.clean_product_window(p_raw);
+  IF jsonb_typeof(p_raw -> 'enabled') IS DISTINCT FROM 'boolean' THEN
+    RAISE EXCEPTION 'Disponibilité programmée invalide.';
+  END IF;
+  IF p_raw ? 'branches' THEN
+    IF jsonb_typeof(p_raw -> 'branches') <> 'object' THEN
+      RAISE EXCEPTION 'Disponibilité programmée invalide.';
+    END IF;
+    FOR v_slug, v_value IN SELECT key, value FROM jsonb_each(p_raw -> 'branches')
+    LOOP
+      IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug) THEN
+        RAISE EXCEPTION 'Disponibilité programmée : branche inconnue pour ce restaurant.';
+      END IF;
+      v_branches := v_branches || jsonb_build_object(v_slug, public.clean_product_window(v_value));
+    END LOOP;
+  END IF;
+  RETURN v_out || jsonb_build_object('enabled', p_raw -> 'enabled', 'branches', v_branches);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.clean_product_window(JSONB) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.clean_product_schedule(JSONB, UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.clean_translations(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.clean_field_translations(JSONB, JSONB) FROM PUBLIC, anon, authenticated;
 
@@ -2351,6 +2464,8 @@ DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB);
 -- V5.15 : nouveau paramètre p_description_translations (traductions de la description).
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB, TEXT[]);
+-- V5.16 : nouveau paramètre p_availability_schedule (disponibilité programmée).
+DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB, TEXT[], JSONB);
 
 CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_product_id UUID,
@@ -2367,7 +2482,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_display_order INTEGER DEFAULT NULL,
   p_variation_order JSONB DEFAULT NULL,
   p_branch_slugs TEXT[] DEFAULT NULL,
-  p_description_translations JSONB DEFAULT NULL
+  p_description_translations JSONB DEFAULT NULL,
+  p_availability_schedule JSONB DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2382,6 +2498,7 @@ DECLARE
   v_branch_slugs TEXT[] := NULL;
   v_all_branches TEXT[];
   v_translations JSONB;
+  v_schedule JSONB;
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
     RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
@@ -2459,6 +2576,9 @@ BEGIN
   -- V5.15 : traductions de la description. NULL = traductions actuelles conservées ; {} = aucune.
   v_translations := public.clean_translations(p_description_translations, 2000);
 
+  -- V5.16 : disponibilité programmée. NULL = réglage actuel conservé ; {} = retirée.
+  v_schedule := public.clean_product_schedule(p_availability_schedule, p_restaurant_id);
+
   -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
   v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
   IF EXISTS (
@@ -2471,11 +2591,11 @@ BEGIN
   INSERT INTO public.products (
     id, restaurant_id, category_id, name, slug, description,
     price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, branch_slugs,
-    description_translations, updated_at
+    description_translations, availability_schedule, updated_at
   ) VALUES (
     p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
     p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
-    p_display_order, p_variation_order, v_branch_slugs, v_translations, timezone('utc'::text, now())
+    p_display_order, p_variation_order, v_branch_slugs, v_translations, v_schedule, timezone('utc'::text, now())
   )
   ON CONFLICT (id) DO UPDATE SET
     category_id = EXCLUDED.category_id,
@@ -2491,6 +2611,7 @@ BEGIN
     variation_order = CASE WHEN p_variation_order IS NULL THEN public.products.variation_order ELSE EXCLUDED.variation_order END,
     branch_slugs = CASE WHEN p_branch_slugs IS NULL THEN public.products.branch_slugs ELSE EXCLUDED.branch_slugs END,
     description_translations = CASE WHEN p_description_translations IS NULL THEN public.products.description_translations ELSE EXCLUDED.description_translations END,
+    availability_schedule = CASE WHEN p_availability_schedule IS NULL THEN public.products.availability_schedule ELSE EXCLUDED.availability_schedule END,
     updated_at = timezone('utc'::text, now());
 
   RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);

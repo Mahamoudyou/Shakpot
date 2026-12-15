@@ -49,6 +49,7 @@ import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { getDictionary, translateServerError } from "@/lib/i18n";
 import { useBranchOpening } from "@/lib/useRestaurantStatus";
+import { useProductSchedule } from "@/lib/useProductSchedule";
 import { formatPrice } from "@/lib/currency";
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
@@ -184,11 +185,24 @@ export function CartDrawer() {
   // (recalculé automatiquement ; le serveur refait le même contrôle)
   const branchOpening = useBranchOpening();
   const branchClosedNow = items.length > 0 && liveBranch !== null && !branchOpening(liveBranch.id).open;
+  // V5.16 : articles hors de leurs horaires de disponibilité (même contrôle côté serveur)
+  const productSchedule = useProductSchedule();
+  const outsideScheduleNames = Array.from(
+    new Set(
+      items.flatMap((it) => {
+        const live = liveProducts.find((p) => p.id === it.product.id);
+        if (!live || productSchedule.openingIn(live, cartBranchId).open) return [];
+        return [`${live.name} (${productSchedule.labelIn(live, cartBranchId)})`];
+      })
+    )
+  );
   const branchBlockedMessage = branchClosedNow
     ? t.cart.branchClosed(primaryBranch.name)
     : branchBlockedNames.length > 0
       ? t.cart.itemsUnavailableInBranch(branchBlockedNames.join(", "), primaryBranch.name)
-      : "";
+      : outsideScheduleNames.length > 0
+        ? t.cart.itemsOutsideSchedule(outsideScheduleNames.join(", "))
+        : "";
 
   // Moyens de paiement : dès que le restaurant a configuré ses méthodes (Administration → Paiements),
   // seules celles de la branche du panier sont proposées ; jamais celles d'une autre branche.

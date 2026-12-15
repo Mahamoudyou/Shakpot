@@ -81,6 +81,17 @@ export const so: Dictionary = {
     notAvailableAnywhere: "Badeecadan hadda laga heli maayo laan furan oo kale.",
     branchClosed: (branch: string) => `Laanta ${branch} hadda way xiran tahay.`,
     branchClosedShort: "Xiran",
+    // Disponibilité programmée (V5.16)
+    scheduleTime: (time: string) => time,
+    scheduleHours: (start: string, end: string) => `Waxaa la heli karaa ${start} ilaa ${end}`,
+    scheduleAllDay: "Waxaa la heli karaa maalinta oo dhan",
+    scheduleVaries: "Saacaduhu way ku kala duwan yihiin laamaha",
+    scheduleNext: (when: string) => `Marka xigta: ${when}`,
+    scheduleOutside: "Alaabtan lama heli karo wakhtigan.",
+    scheduleOutsideBranch: (branch: string) => `Alaabtan wakhtigan lagama heli karo laanta ${branch}.`,
+    scheduleNoBranchNow: "Hadda ma jirto laan diyaarin karta alaabtan.",
+    scheduleBadge: "Hadda lama heli karo",
+    scheduleButton: "LAMA HELI KARO WAKHTIGAN",
     allBranchesClosed: "Dhammaan laamaha bixiya alaabtan hadda way xiran yihiin.",
     availableOnlyIn: "Waxaa laga heli karaa oo keliya laamaha hoose.",
     errorMissingChoices: (groups: string) =>
@@ -205,6 +216,8 @@ export const so: Dictionary = {
       `Laanta ${branch} hadda lama heli karo. Madhi dambiishaada, kadibna dooro laan kale.`,
     branchClosed: (branch: string) =>
       `Laanta ${branch} hadda way xiran tahay: dalabka lama diri karo. Isku day mar kale marka ay furanto, ama madhi gaadhigaaga si aad u doorato laan furan.`,
+    itemsOutsideSchedule: (products: string) =>
+      `Alaabtan lama heli karo wakhtigan: ${products}. Ka saar dambiishaada si aad u sii wadato.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Badeecadahan laga heli maayo laanta ${branch}: ${products}. Ka saar dambiishaada si aad u sii wadato.`,
     selectZone: "-- Dooro aagga gaarsiinta --",

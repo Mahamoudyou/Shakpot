@@ -4,6 +4,7 @@ import { Product } from "@/types";
 import { useI18n } from "@/lib/i18n/useI18n";
 import type { LayoutTheme } from "@/lib/siteSettings";
 import { localized } from "@/lib/translations";
+import { useProductSchedule } from "@/lib/useProductSchedule";
 
 interface ProductCardProps {
   product: Product;
@@ -14,6 +15,9 @@ interface ProductCardProps {
 
 export function ProductCard({ product, onSelect, variant = "modern" }: ProductCardProps) {
   const isAvailable = product.is_available !== false;
+  // V5.16 : hors de ses horaires, le produit reste visible mais n'est pas commandable (≠ rupture de stock)
+  const schedule = useProductSchedule().summary(product);
+  const outsideHours = isAvailable && schedule?.outside === true;
   const { t, price, language } = useI18n();
   const description = localized(product.description, product.description_translations, language);
   const hasPromo = Boolean(product.is_promotion && product.promotion_price);
@@ -60,6 +64,9 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
           {!isAvailable && (
             <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 mt-1">{t.product.outOfStock}</p>
           )}
+          {outsideHours && (
+            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 mt-1">{schedule?.label}</p>
+          )}
         </div>
         <div className="shrink-0 text-right">
           {showStrikePrice && <p className="text-xs text-muted line-through">{price(product.price ?? 0)}</p>}
@@ -94,8 +101,14 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
             {t.product.outOfStock}
           </span>
         )}
+        {outsideHours && (
+          <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2.5 py-0.5 sm:py-1 rounded-full shadow-md">
+            {t.product.scheduleBadge}
+          </span>
+        )}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-black/85 via-black/50 to-transparent text-white">
           <h3 className="text-sm sm:text-lg font-bold line-clamp-1">{product.name}</h3>
+          {outsideHours && <p className="text-[11px] sm:text-xs font-semibold text-amber-200">{schedule?.label}</p>}
           {finalPrice !== null && (
             <div className="flex items-baseline gap-2">
               <span className="text-sm sm:text-base font-extrabold text-secondary-300">
@@ -132,6 +145,10 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
         <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-rose-600 text-white text-[10px] sm:text-xs font-black px-2.5 py-0.5 sm:py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
           <span>{t.product.outOfStock}</span>
         </div>
+      ) : outsideHours ? (
+        <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-amber-600 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-md">
+          {t.product.scheduleBadge}
+        </div>
       ) : (
         <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-10 bg-emerald-600/90 text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs backdrop-blur-xs flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -166,6 +183,12 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
           {description}
         </p>
 
+        {outsideHours && (
+          <p className="text-[11px] sm:text-xs font-semibold text-amber-700 dark:text-amber-400 mb-2.5 leading-snug">
+            {schedule?.label}
+          </p>
+        )}
+
         <div className="flex items-center justify-between mt-auto pt-2.5 sm:pt-4 border-t border-border w-full">
           <div className="flex flex-col">
             {product.is_promotion && product.promotion_price ? (
@@ -190,9 +213,11 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
 
           {/* Indicateur textuel de disponibilité */}
           <span className={`text-[11px] font-bold ${
-            isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+            outsideHours
+              ? "text-amber-700 dark:text-amber-400"
+              : isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
           }`}>
-            {isAvailable ? t.product.available : t.product.unavailable}
+            {isAvailable && !outsideHours ? t.product.available : t.product.unavailable}
           </span>
         </div>
       </div>

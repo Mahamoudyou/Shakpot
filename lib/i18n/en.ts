@@ -80,6 +80,17 @@ export const en: Dictionary = {
     notAvailableAnywhere: "This product is not available at any open branch right now.",
     branchClosed: (branch: string) => `The ${branch} branch is currently closed.`,
     branchClosedShort: "Closed",
+    // Disponibilité programmée (V5.16)
+    scheduleTime: (time: string) => time,
+    scheduleHours: (start: string, end: string) => `Available from ${start} to ${end}`,
+    scheduleAllDay: "Available all day",
+    scheduleVaries: "Hours vary by branch",
+    scheduleNext: (when: string) => `Next available: ${when}`,
+    scheduleOutside: "This product is not available at this time.",
+    scheduleOutsideBranch: (branch: string) => `This product is not available at this time at the ${branch} branch.`,
+    scheduleNoBranchNow: "No branch can prepare this product right now.",
+    scheduleBadge: "Not available now",
+    scheduleButton: "NOT AVAILABLE AT THIS TIME",
     allBranchesClosed: "All the branches offering this product are closed at the moment.",
     availableOnlyIn: "Only available at the branches below.",
     errorMissingChoices: (groups: string) =>
@@ -202,6 +213,8 @@ export const en: Dictionary = {
       `The ${branch} branch is no longer available. Please empty your cart and choose another branch.`,
     branchClosed: (branch: string) =>
       `The ${branch} branch is currently closed: the order cannot be sent. Try again when it reopens, or empty your cart to choose an open branch.`,
+    itemsOutsideSchedule: (products: string) =>
+      `These products are not available at this time: ${products}. Remove them from your cart to continue.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `These products are not available at the ${branch} branch: ${products}. Remove them from your cart to continue.`,
     selectZone: "-- Select your delivery area --",

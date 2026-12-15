@@ -1,4 +1,5 @@
 import type { Translations } from "@/lib/translations";
+import type { ProductSchedule } from "@/lib/productSchedule";
 
 export type Category = {
   id: string;
@@ -28,6 +29,8 @@ export type Product = {
   variation_order?: Record<string, number> | null;
   /** Branches (slugs) où le produit est disponible. null / absent = toutes les branches (V5.14). */
   branch_slugs?: string[] | null;
+  /** Disponibilité programmée (jours et heures). null / absent = aucun horaire (V5.16). */
+  availability_schedule?: ProductSchedule | null;
 };
 
 /** Le produit peut-il être commandé dans cette branche ? (null / absent = toutes les branches) */

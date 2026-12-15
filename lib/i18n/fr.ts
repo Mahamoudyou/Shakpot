@@ -79,6 +79,18 @@ export const fr = {
     notAvailableAnywhere: "Ce produit n'est disponible dans aucune branche ouverte pour le moment.",
     branchClosed: (branch: string) => `La branche ${branch} est actuellement fermée.`,
     branchClosedShort: "Fermée",
+    // Disponibilité programmée (V5.16)
+    scheduleTime: (time: string) =>
+      time === "00:00" ? "minuit" : `${Number(time.slice(0, 2))}h${time.slice(3) === "00" ? "" : time.slice(3)}`,
+    scheduleHours: (start: string, end: string) => `Disponible de ${start} à ${end}`,
+    scheduleAllDay: "Disponible toute la journée",
+    scheduleVaries: "Horaires différents selon la branche",
+    scheduleNext: (when: string) => `Prochain créneau : ${when}`,
+    scheduleOutside: "Ce produit n'est pas disponible à cette heure-ci.",
+    scheduleOutsideBranch: (branch: string) => `Ce produit n'est pas disponible à cette heure-ci dans la branche ${branch}.`,
+    scheduleNoBranchNow: "Aucune branche ne peut préparer ce produit pour le moment.",
+    scheduleBadge: "Hors horaires",
+    scheduleButton: "INDISPONIBLE À CETTE HEURE-CI",
     allBranchesClosed: "Toutes les branches qui proposent ce produit sont fermées pour le moment.",
     availableOnlyIn: "Disponible uniquement dans les branches ci-dessous.",
     errorMissingChoices: (groups: string) =>
@@ -201,6 +213,8 @@ export const fr = {
       `La branche ${branch} n'est plus disponible. Videz votre panier puis choisissez une autre branche.`,
     branchClosed: (branch: string) =>
       `La branche ${branch} est actuellement fermée : la commande ne peut pas être envoyée. Réessayez à sa réouverture, ou videz votre panier pour choisir une branche ouverte.`,
+    itemsOutsideSchedule: (products: string) =>
+      `Ces produits ne sont pas disponibles à cette heure-ci : ${products}. Retirez-les de votre panier pour continuer.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Ces produits ne sont pas disponibles dans la branche ${branch} : ${products}. Retirez-les de votre panier pour continuer.`,
     selectZone: "-- Sélectionnez votre zone de livraison --",

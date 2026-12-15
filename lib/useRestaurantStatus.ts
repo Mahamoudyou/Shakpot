@@ -13,16 +13,17 @@ import {
 } from "@/lib/businessHours";
 import type { Dictionary } from "@/lib/i18n";
 
-// Horloge partagée : un « tic » toutes les 20 secondes suffit pour ouvrir / fermer à l'heure pile
+// Horloge partagée : nouvel affichage toutes les 20 secondes au plus. La vérification chaque seconde
+// (sans nouvel affichage) permet d'ouvrir / fermer à l'heure pile, sans retard.
 const TICK_MS = 20_000;
 const subscribeClock = (onChange: () => void) => {
-  const id = window.setInterval(onChange, TICK_MS);
+  const id = window.setInterval(onChange, 1_000);
   return () => window.clearInterval(id);
 };
 const clockSnapshot = () => Math.floor(Date.now() / TICK_MS);
 const serverSnapshot = () => null;
 
-const useClock = (): Date | null => {
+export const useClock = (): Date | null => {
   const tick = useSyncExternalStore(subscribeClock, clockSnapshot, serverSnapshot);
   return tick === null ? null : new Date(tick * TICK_MS);
 };

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
-import { X, Plus, Minus, MapPin, ShoppingBag, Check, AlertCircle, Lock } from "lucide-react";
+import { X, Plus, Minus, MapPin, ShoppingBag, Check, AlertCircle, Lock, Clock } from "lucide-react";
 import { Product, SelectedOption, VariationGroup, productAvailableInBranch } from "@/types";
 import { useCart } from "@/lib/context/CartContext";
 import { useRestaurantData } from "@/lib/context/RestaurantContext";
@@ -11,6 +11,7 @@ import { useI18n } from "@/lib/i18n/useI18n";
 import { variationsForProduct } from "@/lib/productOrder";
 import { localized } from "@/lib/translations";
 import { nextOpeningLabel, useBranchOpening } from "@/lib/useRestaurantStatus";
+import { useProductSchedule } from "@/lib/useProductSchedule";
 
 interface ProductModalProps {
   product: Product | null;
@@ -42,6 +43,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const { t, price, language } = useI18n();
   // V5.15 : une branche fermée (horaires par branche) ne peut pas être choisie
   const branchOpening = useBranchOpening();
+  // V5.16 : disponibilité programmée du produit (par branche si nécessaire)
+  const schedule = useProductSchedule();
 
   // Le composant est remonté pour chaque produit (key={product.id} dans MenuSection) :
   // l'état initial ci-dessous correspond donc toujours à une fiche vierge.
@@ -82,13 +85,34 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     lockedBranch && !lockedBranchUnavailable && !branchOpening(lockedBranch.id).open
   );
   const allBranchesClosed = !noBranchAvailable && productBranches.every((b) => !branchOpening(b.id).open);
+  // V5.16 : commandable dans une branche = branche ouverte ET produit dans son créneau
+  const isOrderableIn = (branchId: string) =>
+    branchOpening(branchId).open && schedule.openingIn(product, branchId).open;
+  const scheduleInfo = schedule.summary(product);
+  const lockedBranchOutside = Boolean(
+    lockedBranch && !lockedBranchUnavailable && !lockedBranchClosed && !schedule.openingIn(product, lockedBranch.id).open
+  );
+  const noBranchNow = !noBranchAvailable && !allBranchesClosed && !productBranches.some((b) => isOrderableIn(b.id));
+  // Hors créneau (la rupture de stock et la fermeture des branches ont leurs propres messages)
+  const outsideHours = isAvailable && (lockedBranchOutside || scheduleInfo?.outside === true);
+  const scheduleMessage = lockedBranchOutside
+    ? t.product.scheduleOutsideBranch(lockedBranch?.name ?? "")
+    : scheduleInfo?.outside
+      ? t.product.scheduleOutside
+      : t.product.scheduleNoBranchNow;
   const canOrderHere =
-    isAvailable && !lockedBranchUnavailable && !noBranchAvailable && !lockedBranchClosed && !allBranchesClosed;
+    isAvailable &&
+    !lockedBranchUnavailable &&
+    !noBranchAvailable &&
+    !lockedBranchClosed &&
+    !allBranchesClosed &&
+    !lockedBranchOutside &&
+    !noBranchNow;
   // Une seule branche possible (et aucun panier en cours) : présélectionnée
   const wantedBranch =
     selectedBranch || (!lockedBranch && productBranches.length === 1 ? productBranches[0].id : "");
-  // Une branche qui vient de fermer n'est plus retenue
-  const effectiveBranch = wantedBranch && branchOpening(wantedBranch).open ? wantedBranch : "";
+  // Une branche qui vient de fermer (ou dont le créneau du produit vient de finir) n'est plus retenue
+  const effectiveBranch = wantedBranch && isOrderableIn(wantedBranch) ? wantedBranch : "";
 
   // Calcul du prix unitaire dynamique avec les prix réels des variations + règle des sauces
   // Prix de base : prix promotionnel uniquement si la promotion est active (règle identique au serveur)
@@ -153,6 +177,12 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
       setValidationError(t.product.branchClosed(productBranches.find((b) => b.id === branchId)?.name ?? ""));
       return;
     }
+    if (!schedule.openingIn(product, branchId).open) {
+      setValidationError(
+        t.product.scheduleOutsideBranch(productBranches.find((b) => b.id === branchId)?.name ?? "")
+      );
+      return;
+    }
     setSelectedBranch(branchId);
     setValidationError(null);
   };
@@ -213,6 +243,11 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     }
     if (allBranchesClosed) {
       setValidationError(t.product.allBranchesClosed);
+      return;
+    }
+    // V5.16 : horaires du produit vérifiés à nouveau au moment de l'ajout
+    if (lockedBranchOutside || noBranchNow) {
+      setValidationError(scheduleMessage);
       return;
     }
     if (!effectiveBranch) {
@@ -417,9 +452,11 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                   {product.name}
                 </h3>
                 <span className={`inline-block text-xs font-bold mt-1 ${
-                  isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                  outsideHours
+                    ? "text-amber-700 dark:text-amber-400"
+                    : isAvailable ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                 }`}>
-                  {isAvailable ? t.product.inStockDot : t.product.outOfStockDot}
+                  {outsideHours ? `● ${t.product.scheduleBadge}` : isAvailable ? t.product.inStockDot : t.product.outOfStockDot}
                 </span>
               </div>
               {currentBasePrice !== null && (
@@ -434,6 +471,24 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
               {localized(product.description, product.description_translations, language)}
             </p>
           </div>
+
+          {/* V5.16 : horaires de disponibilité du produit */}
+          {scheduleInfo && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs font-bold flex items-start gap-2 ${
+                outsideHours
+                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-500/40 text-amber-800 dark:text-amber-300"
+                  : "bg-surface-hover/50 border-border text-foreground"
+              }`}
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              <div className="space-y-0.5">
+                <p>{scheduleInfo.label}</p>
+                {outsideHours && <p className="font-semibold">{scheduleMessage}</p>}
+                {outsideHours && scheduleInfo.next && <p className="font-semibold">{scheduleInfo.next}</p>}
+              </div>
+            </div>
+          )}
 
           {/* Message clair si rupture de stock */}
           {!isAvailable && (
@@ -460,7 +515,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                 const isSelected = effectiveBranch === branch.id;
                 const opening = branchOpening(branch.id);
                 const isLockedOut = Boolean(lockedBranch && lockedBranch.id !== branch.id);
-                const isDisabled = isLockedOut || !opening.open;
+                const inHours = schedule.openingIn(product, branch.id).open;
+                const isDisabled = isLockedOut || !opening.open || !inHours;
                 return (
                   <button
                     key={branch.id}
@@ -485,12 +541,17 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                         {opening.next && ` · ${t.closed.opensShort(nextOpeningLabel(t, opening.next))}`}
                       </span>
                     )}
+                    {opening.open && scheduleInfo?.label === t.product.scheduleVaries && (
+                      <span className={`text-[10px] font-semibold leading-tight ${inHours ? "text-muted" : "text-amber-700 dark:text-amber-400"}`}>
+                        {schedule.labelIn(product, branch.id)}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {(noBranchAvailable || lockedBranchUnavailable || lockedBranchClosed || allBranchesClosed) && (
+            {(noBranchAvailable || lockedBranchUnavailable || lockedBranchClosed || allBranchesClosed || (noBranchNow && !outsideHours)) && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2 mt-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
                 <span>
@@ -500,7 +561,9 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                       ? t.product.branchClosed(lockedBranch.name)
                       : noBranchAvailable
                         ? t.product.notAvailableAnywhere
-                        : t.product.allBranchesClosed}
+                        : allBranchesClosed
+                          ? t.product.allBranchesClosed
+                          : t.product.scheduleNoBranchNow}
                 </span>
               </div>
             )}
@@ -680,6 +743,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
           >
             {!isAvailable ? (
               <span>{t.product.outOfStockButton}</span>
+            ) : outsideHours ? (
+              <span>{t.product.scheduleButton}</span>
             ) : isAdded ? (
               <>
                 <Check className="w-5 h-5 animate-in zoom-in-50 duration-200" />
