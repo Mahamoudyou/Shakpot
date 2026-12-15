@@ -47,6 +47,7 @@ export function validateHomeDelivery(
     calls: [],
     whatsapps: [],
     links: [],
+    translations: d.translations,
   };
   if (!clean.title) errors.title = "Le titre est obligatoire.";
   tooLong("title", clean.title, "title");
@@ -67,7 +68,7 @@ export function validateHomeDelivery(
     if (!c.number.trim() && !c.label.trim()) continue; // ligne vide ignorée
     const label = collapse(c.label);
     if (label.length > L.label) errors[`${c.id}-label`] = `${L.label} caractères maximum.`;
-    clean.calls.push({ id: c.id, label, number: phone(c.id, c.number) });
+    clean.calls.push({ id: c.id, label, number: phone(c.id, c.number), translations: c.translations });
   }
   for (const w of d.whatsapps) {
     if (!w.number.trim() && !w.label.trim() && !w.name.trim() && !w.message.trim()) continue;
@@ -77,7 +78,7 @@ export function validateHomeDelivery(
     if (label.length > L.label) errors[`${w.id}-label`] = `${L.label} caractères maximum.`;
     if (name.length > L.label) errors[`${w.id}-name`] = `${L.label} caractères maximum.`;
     if (message.length > L.message) errors[`${w.id}-message`] = `${L.message} caractères maximum.`;
-    clean.whatsapps.push({ id: w.id, label, name, number: phone(w.id, w.number), message });
+    clean.whatsapps.push({ id: w.id, label, name, number: phone(w.id, w.number), message, translations: w.translations });
   }
   for (const l of d.links) {
     if (!l.label.trim() && !l.url.trim()) continue;
@@ -88,7 +89,7 @@ export function validateHomeDelivery(
     if (!DELIVERY_LINK_FORMAT.test(url) || url.length > L.url) {
       errors[l.id] = "Lien invalide : commencez par https://, / (page du site), # (section) ou mailto:.";
     }
-    clean.links.push({ id: l.id, label, url });
+    clean.links.push({ id: l.id, label, url, translations: l.translations });
   }
   if (clean.calls.length > L.calls) errors._calls = `Maximum ${L.calls} numéros d'appel.`;
   if (clean.whatsapps.length > L.whatsapps) errors._whatsapps = `Maximum ${L.whatsapps} contacts WhatsApp.`;
@@ -101,7 +102,7 @@ function FieldError({ message }: { message?: string }) {
 }
 
 /**
- * Paramètres → Livraison → « Bloc Livraison de la page d'accueil » : textes, image, numéros d'appel,
+ * Paramètres → Apparence → Modern → Personnaliser → « Livraison » : textes, image, numéros d'appel,
  * contacts WhatsApp et boutons de lien. Enregistré avec le bouton « Enregistrer les modifications ».
  */
 export function HomeDeliveryPanel({

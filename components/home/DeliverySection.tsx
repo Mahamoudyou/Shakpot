@@ -4,33 +4,31 @@ import Image from "next/image";
 import { PhoneCall, MessageCircle, Clock, Zap, MapPin, ArrowRight } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { formatPhoneDisplay } from "@/lib/siteSettings";
+import { getDictionary } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/useI18n";
 import {
   DEFAULT_DELIVERY_IMAGE,
+  homeDeliveryDefaults,
   isExternalLink,
+  localizeHomeDelivery,
   resolveHomeDelivery,
   whatsappHref,
 } from "@/lib/homeDelivery";
 
 export function DeliverySection() {
-  // Contenu configuré dans Paramètres → Livraison (sinon textes d'origine + téléphone principal)
+  // Contenu configuré dans Paramètres → Apparence (sinon textes d'origine + téléphone principal),
+  // affiché dans la langue du visiteur
   const { settings } = useSiteSettings();
-  const { t } = useI18n();
-  const block = resolveHomeDelivery(
-    settings.homeDelivery,
-    {
-      badge: t.delivery.badge,
-      title: t.delivery.title,
-      text: t.delivery.text,
-      timeNote: t.delivery.inMinutes,
-      areaNote: t.delivery.allCity,
-      footnote: t.delivery.hours,
-      callLabel: t.delivery.callDriver,
-      whatsappLabel: t.delivery.orderVia,
-      whatsappMessage: t.delivery.whatsappGreeting(settings.name),
-    },
-    settings.phone
-  );
+  const { t, language } = useI18n();
+  const visitorTexts = homeDeliveryDefaults(t, settings.name);
+  const block = settings.homeDelivery
+    ? localizeHomeDelivery(
+        settings.homeDelivery,
+        language,
+        homeDeliveryDefaults(getDictionary(settings.language), settings.name),
+        visitorTexts
+      )
+    : resolveHomeDelivery(null, visitorTexts, settings.phone);
   const imageSrc = block.imageUrl || DEFAULT_DELIVERY_IMAGE;
   const hasButtons = block.calls.length + block.whatsapps.length + block.links.length > 0;
 

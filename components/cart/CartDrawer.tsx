@@ -48,6 +48,7 @@ import { BranchPaymentGrid, PaymentMethodCard } from "@/components/cart/BranchPa
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { getDictionary, translateServerError } from "@/lib/i18n";
+import { useBranchOpening } from "@/lib/useRestaurantStatus";
 import { formatPrice } from "@/lib/currency";
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
@@ -179,8 +180,13 @@ export function CartDrawer() {
         .map((it) => it.product.name)
     )
   );
-  const branchBlockedMessage =
-    branchBlockedNames.length > 0
+  // V5.15 : branche du panier fermée (horaires par branche) → commande bloquée jusqu'à sa réouverture
+  // (recalculé automatiquement ; le serveur refait le même contrôle)
+  const branchOpening = useBranchOpening();
+  const branchClosedNow = items.length > 0 && liveBranch !== null && !branchOpening(liveBranch.id).open;
+  const branchBlockedMessage = branchClosedNow
+    ? t.cart.branchClosed(primaryBranch.name)
+    : branchBlockedNames.length > 0
       ? t.cart.itemsUnavailableInBranch(branchBlockedNames.join(", "), primaryBranch.name)
       : "";
 

@@ -7,9 +7,9 @@
 import type { Branch, DeliveryZone } from "@/lib/delivery";
 
 export const DEMO_BRANCHES: Branch[] = [
-  { id: "einguella", name: "EINGUELLA", whatsappPhone: "25377711448", displayPhone: "+253 77 71 14 48", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: true, freeDeliveryStart: 11 * 60, freeDeliveryEnd: 15 * 60 },
-  { id: "balbala_11", name: "BALBALA 11", whatsappPhone: "25377028142", displayPhone: "+253 77 02 81 42", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: false, freeDeliveryStart: null, freeDeliveryEnd: null },
-  { id: "balbala_noc", name: "BALBALA NOC", whatsappPhone: "25377239952", displayPhone: "+253 77 23 99 52", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: false, freeDeliveryStart: null, freeDeliveryEnd: null },
+  { id: "einguella", name: "EINGUELLA", whatsappPhone: "25377711448", displayPhone: "+253 77 71 14 48", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: true, freeDeliveryStart: 11 * 60, freeDeliveryEnd: 15 * 60, openingHours: null },
+  { id: "balbala_11", name: "BALBALA 11", whatsappPhone: "25377028142", displayPhone: "+253 77 02 81 42", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: false, freeDeliveryStart: null, freeDeliveryEnd: null, openingHours: null },
+  { id: "balbala_noc", name: "BALBALA NOC", whatsappPhone: "25377239952", displayPhone: "+253 77 23 99 52", isActive: true, deliveryEnabled: true, dineInEnabled: true, takeawayEnabled: true, freeDeliveryEnabled: false, freeDeliveryStart: null, freeDeliveryEnd: null, openingHours: null },
 ];
 
 /** Démo : offre de livraison gratuite activée (EINGUELLA 11:00 → 15:00). */

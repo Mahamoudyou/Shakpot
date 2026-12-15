@@ -1,11 +1,13 @@
 // ==============================================================================
-// BLOC « LIVRAISON » DE LA PAGE D'ACCUEIL (Paramètres → Livraison, V5.10)
+// BLOC « LIVRAISON » DE LA PAGE D'ACCUEIL (Paramètres → Apparence → Modern → Livraison)
 // Stocké dans restaurants.home_delivery (JSONB). NULL = jamais configuré : le bloc
 // garde alors ses textes d'origine et le téléphone principal (Paramètres → Général).
 // Dès que le restaurant enregistre ses informations, seules celles-ci sont affichées.
 // ==============================================================================
 
 import type { Json } from "@/types/database.types";
+import type { Dictionary } from "@/lib/i18n";
+import { FieldTranslations, fieldTranslation, parseFieldTranslations, translationsToPayload } from "@/lib/translations";
 
 export const HOME_DELIVERY_LIMITS = {
   badge: 60,
@@ -36,6 +38,8 @@ export interface DeliveryCall {
   label: string;
   /** Format international compact « +25377… ». */
   number: string;
+  /** Traductions de « label » (V5.15). */
+  translations?: FieldTranslations;
 }
 
 export interface DeliveryWhatsapp {
@@ -47,12 +51,16 @@ export interface DeliveryWhatsapp {
   number: string;
   /** Message pré-rempli dans la discussion (facultatif). */
   message: string;
+  /** Traductions de « label », « name » et « message » (V5.15). */
+  translations?: FieldTranslations;
 }
 
 export interface DeliveryLink {
   id: string;
   label: string;
   url: string;
+  /** Traductions de « label » (V5.15). */
+  translations?: FieldTranslations;
 }
 
 export interface HomeDelivery {
@@ -70,6 +78,8 @@ export interface HomeDelivery {
   calls: DeliveryCall[];
   whatsapps: DeliveryWhatsapp[];
   links: DeliveryLink[];
+  /** Traductions de badge, title, text, time_note, area_note et footnote (V5.15). */
+  translations: FieldTranslations;
 }
 
 /** Textes d'origine (traduction en cours) utilisés tant que rien n'est configuré. */
@@ -84,6 +94,19 @@ export interface HomeDeliveryDefaults {
   whatsappLabel: string;
   whatsappMessage: string;
 }
+
+/** Textes d'origine du bloc dans une langue donnée. */
+export const homeDeliveryDefaults = (t: Dictionary, name: string): HomeDeliveryDefaults => ({
+  badge: t.delivery.badge,
+  title: t.delivery.title,
+  text: t.delivery.text,
+  timeNote: t.delivery.inMinutes,
+  areaNote: t.delivery.allCity,
+  footnote: t.delivery.hours,
+  callLabel: t.delivery.callDriver,
+  whatsappLabel: t.delivery.orderVia,
+  whatsappMessage: t.delivery.whatsappGreeting(name),
+});
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const objects = (v: unknown): Record<string, unknown>[] =>
@@ -103,7 +126,7 @@ export function parseHomeDelivery(raw: Json | null | undefined): HomeDelivery | 
     footnote: str(r.footnote),
     imageUrl: image && DELIVERY_IMAGE_FORMATS.test(image) ? image : null,
     calls: objects(r.calls)
-      .map((c, i) => ({ id: `call-${i}`, label: str(c.label), number: str(c.number) }))
+      .map((c, i) => ({ id: `call-${i}`, label: str(c.label), number: str(c.number), translations: parseFieldTranslations(c.translations) }))
       .filter((c) => c.number),
     whatsapps: objects(r.whatsapps)
       .map((w, i) => ({
@@ -112,11 +135,13 @@ export function parseHomeDelivery(raw: Json | null | undefined): HomeDelivery | 
         name: str(w.name),
         number: str(w.number),
         message: str(w.message),
+        translations: parseFieldTranslations(w.translations),
       }))
       .filter((w) => w.number),
     links: objects(r.links)
-      .map((l, i) => ({ id: `link-${i}`, label: str(l.label), url: str(l.url) }))
+      .map((l, i) => ({ id: `link-${i}`, label: str(l.label), url: str(l.url), translations: parseFieldTranslations(l.translations) }))
       .filter((l) => l.label && DELIVERY_LINK_FORMAT.test(l.url)),
+    translations: parseFieldTranslations(r.translations),
   };
 }
 
@@ -145,6 +170,43 @@ export function resolveHomeDelivery(
       ? [{ id: "wa-0", label: defaults.whatsappLabel, name: "WhatsApp", number: phone, message: defaults.whatsappMessage }]
       : [],
     links: [],
+    translations: {},
+  };
+}
+
+/**
+ * Bloc configuré, affiché dans la langue du visiteur (V5.15). Pour chaque texte :
+ * vide → reste masqué ; traduction saisie → elle ; texte resté identique au texte d'origine du site →
+ * version traduite du site ; sinon texte du restaurant.
+ * origin = textes d'origine dans la langue par défaut ; visitor = les mêmes dans la langue du visiteur.
+ */
+export function localizeHomeDelivery(
+  block: HomeDelivery,
+  language: string,
+  origin: HomeDeliveryDefaults,
+  visitor: HomeDeliveryDefaults
+): HomeDelivery {
+  const pick = (value: string, tr: FieldTranslations | undefined, field: string, key?: keyof HomeDeliveryDefaults) => {
+    if (!value) return "";
+    return fieldTranslation(tr, language, field) || (key && value === origin[key] ? visitor[key] : value);
+  };
+  const tr = block.translations;
+  return {
+    ...block,
+    badge: pick(block.badge, tr, "badge", "badge"),
+    title: pick(block.title, tr, "title", "title"),
+    text: pick(block.text, tr, "text", "text"),
+    timeNote: pick(block.timeNote, tr, "time_note", "timeNote"),
+    areaNote: pick(block.areaNote, tr, "area_note", "areaNote"),
+    footnote: pick(block.footnote, tr, "footnote", "footnote"),
+    calls: block.calls.map((c) => ({ ...c, label: pick(c.label, c.translations, "label", "callLabel") })),
+    whatsapps: block.whatsapps.map((w) => ({
+      ...w,
+      label: pick(w.label, w.translations, "label", "whatsappLabel"),
+      name: pick(w.name, w.translations, "name"),
+      message: pick(w.message, w.translations, "message", "whatsappMessage"),
+    })),
+    links: block.links.map((l) => ({ ...l, label: pick(l.label, l.translations, "label") })),
   };
 }
 
@@ -158,9 +220,16 @@ export function homeDeliveryToPayload(h: HomeDelivery): Json {
     area_note: h.areaNote,
     footnote: h.footnote,
     image_url: h.imageUrl,
-    calls: h.calls.map((c) => ({ label: c.label, number: c.number })),
-    whatsapps: h.whatsapps.map((w) => ({ label: w.label, name: w.name, number: w.number, message: w.message })),
-    links: h.links.map((l) => ({ label: l.label, url: l.url })),
+    calls: h.calls.map((c) => ({ label: c.label, number: c.number, translations: translationsToPayload(c.translations ?? {}) })),
+    whatsapps: h.whatsapps.map((w) => ({
+      label: w.label,
+      name: w.name,
+      number: w.number,
+      message: w.message,
+      translations: translationsToPayload(w.translations ?? {}),
+    })),
+    links: h.links.map((l) => ({ label: l.label, url: l.url, translations: translationsToPayload(l.translations ?? {}) })),
+    translations: translationsToPayload(h.translations),
   };
 }
 

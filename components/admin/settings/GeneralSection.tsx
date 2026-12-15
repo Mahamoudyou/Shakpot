@@ -24,6 +24,7 @@ import { CountryPhoneSelect } from "./CountryPhoneSelect";
 import { generateUUID } from "@/lib/uuid";
 import { SocialIcon } from "@/components/shared/SocialIcon";
 import { ImageField } from "./ImageField";
+import { TranslationsEditor } from "./TranslationFields";
 import type { SettingsSectionProps } from "./settingsSections";
 
 const inputClass =
@@ -201,6 +202,16 @@ export function GeneralSection({ canEdit, onNotify }: SettingsSectionProps) {
             disabled={disabled}
             onChange={(e) => update({ description: e.target.value })}
           />
+          <p className="text-xs text-muted mt-1.5">Affichée dans le pied de page, sous le nom du restaurant.</p>
+          <TranslationsEditor
+            id="settings-description-translation"
+            settings={draft}
+            original={draft.description}
+            translations={draft.descriptionTranslations}
+            max={500}
+            disabled={disabled}
+            onChange={(descriptionTranslations) => update({ descriptionTranslations })}
+          />
         </div>
 
         <div>
@@ -290,8 +301,9 @@ export function GeneralSection({ canEdit, onNotify }: SettingsSectionProps) {
           </select>
           <p className="text-xs text-muted mt-1.5">
             Langue affichée tant que le visiteur n&apos;a pas choisi la sienne, et langue des messages WhatsApp
-            envoyés au restaurant. Les noms et descriptions de vos plats restent tels que vous les avez saisis
-            (jamais traduits automatiquement).
+            envoyés au restaurant. Les descriptions de vos plats se traduisent dans Produits → Menu (fiche du plat), les textes
+            de la page d&apos;accueil dans Apparence → Personnaliser. Sans traduction, votre texte d&apos;origine est
+            affiché.
           </p>
         </div>
 

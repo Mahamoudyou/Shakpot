@@ -6,6 +6,7 @@ import type { Database } from "@/types/database.types";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { generateUUID, isUUID } from "@/lib/uuid";
+import { parseTranslations, translationsToPayload } from "@/lib/translations";
 import { normalizeDisplayOrder, normalizeVariationOrder, sortByDisplayOrder } from "@/lib/productOrder";
 
 // ==================== DONNÉES OFFICIELLES PAR DÉFAUT (AVEC UUIDs VALIDES) ====================
@@ -225,6 +226,7 @@ function mapProduct(p: ProductRow): Product {
     name: p.name,
     slug: p.slug,
     description: p.description ?? "",
+    description_translations: parseTranslations(p.description_translations),
     price: p.price,
     category_id: p.category_id,
     image_url: p.image_url ?? undefined,
@@ -551,6 +553,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         // Branches cochées dans le formulaire (toutes cochées → enregistré « toutes les branches »).
         // null = ne pas modifier (ex. autres actions sur un produit disponible partout).
         p_branch_slugs: p.branch_slugs ?? null,
+        // V5.15 : traductions de la description (null = traductions actuelles conservées)
+        p_description_translations: p.description_translations ? translationsToPayload(p.description_translations) : null,
       })
     );
 

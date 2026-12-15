@@ -9,6 +9,8 @@ import { useRestaurantData } from "@/lib/context/RestaurantContext";
 import { useDelivery } from "@/lib/context/DeliveryContext";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { variationsForProduct } from "@/lib/productOrder";
+import { localized } from "@/lib/translations";
+import { nextOpeningLabel, useBranchOpening } from "@/lib/useRestaurantStatus";
 
 interface ProductModalProps {
   product: Product | null;
@@ -37,7 +39,9 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const { addItem, lockedBranch } = useCart();
   const { variations } = useRestaurantData();
   const { activeBranches } = useDelivery();
-  const { t, price } = useI18n();
+  const { t, price, language } = useI18n();
+  // V5.15 : une branche fermée (horaires par branche) ne peut pas être choisie
+  const branchOpening = useBranchOpening();
 
   // Le composant est remonté pour chaque produit (key={product.id} dans MenuSection) :
   // l'état initial ci-dessous correspond donc toujours à une fiche vierge.
@@ -74,10 +78,17 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   const isRestricted = productBranches.length < activeBranches.length;
   const lockedBranchUnavailable = Boolean(lockedBranch && !productAvailableInBranch(product, lockedBranch.id));
   const noBranchAvailable = productBranches.length === 0;
-  const canOrderHere = isAvailable && !lockedBranchUnavailable && !noBranchAvailable;
+  const lockedBranchClosed = Boolean(
+    lockedBranch && !lockedBranchUnavailable && !branchOpening(lockedBranch.id).open
+  );
+  const allBranchesClosed = !noBranchAvailable && productBranches.every((b) => !branchOpening(b.id).open);
+  const canOrderHere =
+    isAvailable && !lockedBranchUnavailable && !noBranchAvailable && !lockedBranchClosed && !allBranchesClosed;
   // Une seule branche possible (et aucun panier en cours) : présélectionnée
-  const effectiveBranch =
+  const wantedBranch =
     selectedBranch || (!lockedBranch && productBranches.length === 1 ? productBranches[0].id : "");
+  // Une branche qui vient de fermer n'est plus retenue
+  const effectiveBranch = wantedBranch && branchOpening(wantedBranch).open ? wantedBranch : "";
 
   // Calcul du prix unitaire dynamique avec les prix réels des variations + règle des sauces
   // Prix de base : prix promotionnel uniquement si la promotion est active (règle identique au serveur)
@@ -138,6 +149,10 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
       setValidationError(t.product.branchLockedError(lockedBranch.name));
       return;
     }
+    if (!branchOpening(branchId).open) {
+      setValidationError(t.product.branchClosed(productBranches.find((b) => b.id === branchId)?.name ?? ""));
+      return;
+    }
     setSelectedBranch(branchId);
     setValidationError(null);
   };
@@ -190,6 +205,14 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     }
     if (noBranchAvailable) {
       setValidationError(t.product.notAvailableAnywhere);
+      return;
+    }
+    if (lockedBranch && lockedBranchClosed) {
+      setValidationError(t.product.branchClosed(lockedBranch.name));
+      return;
+    }
+    if (allBranchesClosed) {
+      setValidationError(t.product.allBranchesClosed);
       return;
     }
     if (!effectiveBranch) {
@@ -408,7 +431,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
               )}
             </div>
             <p className="text-sm text-muted mt-2 leading-relaxed">
-              {product.description}
+              {localized(product.description, product.description_translations, language)}
             </p>
           </div>
 
@@ -435,35 +458,49 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
             <div className={`grid gap-2 ${productBranches.length === 1 ? "grid-cols-1" : productBranches.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
               {productBranches.map((branch) => {
                 const isSelected = effectiveBranch === branch.id;
-                const isDisabled = Boolean(lockedBranch && lockedBranch.id !== branch.id);
+                const opening = branchOpening(branch.id);
+                const isLockedOut = Boolean(lockedBranch && lockedBranch.id !== branch.id);
+                const isDisabled = isLockedOut || !opening.open;
                 return (
                   <button
                     key={branch.id}
                     type="button"
                     aria-disabled={isDisabled}
                     onClick={() => handleSelectBranch(branch.id)}
-                    className={`py-3 px-2 rounded-xl border text-center transition-all text-xs font-bold flex items-center justify-center gap-1 ${
+                    className={`py-3 px-2 rounded-xl border text-center transition-all text-xs font-bold flex flex-col items-center justify-center gap-0.5 ${
                       isDisabled
-                        ? "border-border bg-surface-hover/50 text-muted opacity-45 cursor-not-allowed"
+                        ? `border-border bg-surface-hover/50 text-muted cursor-not-allowed ${isLockedOut ? "opacity-45" : "opacity-75"}`
                         : isSelected
                         ? "border-primary-600 bg-primary-50 dark:bg-primary-950/40 text-primary-600 shadow-sm ring-2 ring-primary-500/30 cursor-pointer"
                         : "border-border hover:bg-surface-hover text-foreground hover:border-primary-500/40 cursor-pointer"
                     }`}
                   >
-                    {isDisabled && <Lock className="w-3 h-3 shrink-0" />}
-                    <span className="tracking-wide">{branch.name}</span>
+                    <span className="flex items-center justify-center gap-1">
+                      {isDisabled && <Lock className="w-3 h-3 shrink-0" />}
+                      <span className="tracking-wide">{branch.name}</span>
+                    </span>
+                    {!opening.open && (
+                      <span className="text-[10px] font-semibold leading-tight text-rose-600 dark:text-rose-400">
+                        {t.product.branchClosedShort}
+                        {opening.next && ` · ${t.closed.opensShort(nextOpeningLabel(t, opening.next))}`}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {(noBranchAvailable || lockedBranchUnavailable) && (
+            {(noBranchAvailable || lockedBranchUnavailable || lockedBranchClosed || allBranchesClosed) && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2 mt-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
                 <span>
                   {lockedBranch && lockedBranchUnavailable
                     ? t.product.notAvailableInBranch(lockedBranch.name)
-                    : t.product.notAvailableAnywhere}
+                    : lockedBranch && lockedBranchClosed
+                      ? t.product.branchClosed(lockedBranch.name)
+                      : noBranchAvailable
+                        ? t.product.notAvailableAnywhere
+                        : t.product.allBranchesClosed}
                 </span>
               </div>
             )}

@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { Branch, BranchServices, DeliveryZone, branchFromRow, zoneFromRow } from "@/lib/delivery";
+import type { WeeklySchedule } from "@/lib/businessHours";
 import { DEMO_BRANCHES, DEMO_FREE_DELIVERY_ENABLED, DEMO_ZONES } from "@/data/deliveryZones";
 
 export interface DeliveryActionResult {
@@ -19,6 +20,12 @@ export interface BranchFreeDeliveryInput {
   end: number | null;
 }
 
+/** Horaires d'une branche envoyés par l'administration (null = horaires retirés). */
+export interface BranchHoursInput {
+  branchId: string;
+  hours: WeeklySchedule | null;
+}
+
 interface DeliveryContextType {
   /** Toutes les branches visibles (actives pour le public ; toutes pour l'équipe du restaurant). */
   branches: Branch[];
@@ -28,6 +35,8 @@ interface DeliveryContextType {
   zones: DeliveryZone[];
   /** Interrupteur général « livraison gratuite » du restaurant (les créneaux sont par branche). */
   freeDeliveryEnabled: boolean;
+  /** Horaires indépendants par branche (Paramètres → Entreprise) ; false = horaires généraux seuls. */
+  branchHoursEnabled: boolean;
   isLoaded: boolean;
   reload: () => Promise<void>;
   /** Administration : activer / désactiver la livraison d'une branche. */
@@ -44,6 +53,8 @@ interface DeliveryContextType {
   deleteZone: (zoneId: string) => Promise<DeliveryActionResult>;
   /** Administration : enregistrer l'offre de livraison gratuite (interrupteur général + branches). */
   saveFreeDelivery: (enabled: boolean, branches: BranchFreeDeliveryInput[]) => Promise<DeliveryActionResult>;
+  /** Administration : horaires par branche (interrupteur + uniquement les branches modifiées). */
+  saveBranchHours: (enabled: boolean, branches: BranchHoursInput[]) => Promise<DeliveryActionResult>;
 }
 
 const DeliveryContext = createContext<DeliveryContextType | undefined>(undefined);
@@ -53,7 +64,7 @@ export function DeliveryProvider({
   children,
 }: {
   /** Données lues côté serveur (évite un premier affichage sans branches). */
-  initialData: { branches: Branch[]; zones: DeliveryZone[]; freeDeliveryEnabled: boolean } | null;
+  initialData: { branches: Branch[]; zones: DeliveryZone[]; freeDeliveryEnabled: boolean; branchHoursEnabled: boolean } | null;
   children: React.ReactNode;
 }) {
   const useSupabase = isSupabaseConfigured();
@@ -62,6 +73,7 @@ export function DeliveryProvider({
   const [freeDeliveryEnabled, setFreeDeliveryEnabled] = useState<boolean>(
     initialData?.freeDeliveryEnabled ?? (useSupabase ? false : DEMO_FREE_DELIVERY_ENABLED)
   );
+  const [branchHoursEnabled, setBranchHoursEnabled] = useState<boolean>(initialData?.branchHoursEnabled ?? false);
   const [isLoaded, setIsLoaded] = useState(initialData !== null || !useSupabase);
   const loadSeq = useRef(0);
 
@@ -72,14 +84,17 @@ export function DeliveryProvider({
     const [b, z, r] = await Promise.all([
       supabase.from("branches").select("*").eq("restaurant_id", RESTAURANT_ID).order("created_at").order("name"),
       supabase.from("delivery_zones").select("*").eq("restaurant_id", RESTAURANT_ID).eq("is_active", true).order("created_at"),
-      supabase.from("restaurants").select("free_delivery_enabled").eq("id", RESTAURANT_ID).maybeSingle(),
+      supabase.from("restaurants").select("free_delivery_enabled, branch_hours_enabled").eq("id", RESTAURANT_ID).maybeSingle(),
     ]);
     if (seq !== loadSeq.current) return;
     if (b.error || z.error) {
       console.warn("Branches / zones de livraison indisponibles :", (b.error ?? z.error)?.message);
       return;
     }
-    if (!r.error) setFreeDeliveryEnabled(r.data?.free_delivery_enabled === true);
+    if (!r.error) {
+      setFreeDeliveryEnabled(r.data?.free_delivery_enabled === true);
+      setBranchHoursEnabled(r.data?.branch_hours_enabled === true);
+    }
     setBranches((b.data ?? []).map(branchFromRow).filter((x): x is Branch => x !== null));
     setZones((z.data ?? []).map(zoneFromRow).filter((x): x is DeliveryZone => x !== null));
     setIsLoaded(true);
@@ -217,6 +232,31 @@ export function DeliveryProvider({
     [run]
   );
 
+  const saveBranchHours = useCallback(
+    (enabled: boolean, input: BranchHoursInput[]) =>
+      run(
+        () =>
+          createClient().rpc("admin_save_branch_hours", {
+            p_restaurant_id: RESTAURANT_ID,
+            p_enabled: enabled,
+            p_branches: input.map((b) => ({
+              slug: b.branchId,
+              hours: b.hours?.map((d) => ({ closed: d.closed, open: d.open, close: d.close })) ?? null,
+            })),
+          }),
+        () => {
+          setBranchHoursEnabled(enabled);
+          setBranches((prev) =>
+            prev.map((b) => {
+              const next = input.find((x) => x.branchId === b.id);
+              return next ? { ...b, openingHours: next.hours } : b;
+            })
+          );
+        }
+      ),
+    [run]
+  );
+
   const activeBranches = branches.filter((b) => b.isActive);
 
   return (
@@ -226,6 +266,7 @@ export function DeliveryProvider({
         activeBranches,
         zones,
         freeDeliveryEnabled,
+        branchHoursEnabled,
         isLoaded,
         reload,
         setBranchDelivery,
@@ -233,6 +274,7 @@ export function DeliveryProvider({
         saveZone,
         deleteZone,
         saveFreeDelivery,
+        saveBranchHours,
       }}
     >
       {children}

@@ -1,4 +1,4 @@
-// Types de la base Supabase SHAKPOT (schéma supabase.sql V5.4).
+// Types de la base Supabase SHAKPOT (schéma supabase.sql V5.15).
 // À maintenir synchronisés avec supabase.sql (ou à régénérer via `supabase gen types typescript`).
 
 export type Json =
@@ -74,6 +74,9 @@ export interface Database {
           language_scopes: Json | null
           order_alert_enabled: boolean
           order_alert_sound: string
+          description_translations: Json | null
+          home_content: Json | null
+          branch_hours_enabled: boolean
         }
         Insert: {
           id?: string
@@ -114,6 +117,7 @@ export interface Database {
           free_delivery_enabled: boolean
           free_delivery_start: number | null
           free_delivery_end: number | null
+          opening_hours: Json | null
           created_at: string
         }
         Insert: {
@@ -307,6 +311,7 @@ export interface Database {
           display_order: number | null
           variation_order: Json | null
           branch_slugs: string[] | null
+          description_translations: Json | null
           created_at: string
           updated_at: string
         }
@@ -681,6 +686,7 @@ export interface Database {
           p_display_order?: number | null
           p_variation_order?: Json | null
           p_branch_slugs?: string[] | null
+          p_description_translations?: Json | null
         }
         Returns: Json
       }
@@ -896,6 +902,21 @@ export interface Database {
         Args: {
           p_restaurant_id: string
           p_user_id: string
+        }
+        Returns: Json
+      }
+      admin_update_home_content: {
+        Args: {
+          p_restaurant_id: string
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      admin_save_branch_hours: {
+        Args: {
+          p_restaurant_id: string
+          p_enabled: boolean
+          p_branches: Json
         }
         Returns: Json
       }

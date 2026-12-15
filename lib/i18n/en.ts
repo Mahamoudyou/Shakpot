@@ -78,6 +78,9 @@ export const en: Dictionary = {
     errorInvalidBranch: "Please select a valid branch.",
     notAvailableInBranch: (branch: string) => `This product is not available at the ${branch} branch.`,
     notAvailableAnywhere: "This product is not available at any open branch right now.",
+    branchClosed: (branch: string) => `The ${branch} branch is currently closed.`,
+    branchClosedShort: "Closed",
+    allBranchesClosed: "All the branches offering this product are closed at the moment.",
     availableOnlyIn: "Only available at the branches below.",
     errorMissingChoices: (groups: string) =>
       `Please make your choice for: “${groups}” before adding to the cart.`,
@@ -143,6 +146,7 @@ export const en: Dictionary = {
       }${reason ? ` for ${reason}` : ""}. We apologize for the inconvenience and look forward to welcoming you back as soon as we reopen.`,
     reopening: "Reopening",
     nextOpening: (day: string, time: string) => `${day} at ${time}`,
+    opensShort: (when: string) => `Opens ${when}`,
     today: "today",
     tomorrow: "tomorrow",
     hoursTitle: "Opening hours:",
@@ -196,6 +200,8 @@ export const en: Dictionary = {
       `Delivery is not available for the ${branch} branch. Please choose another order type.`,
     branchUnavailable: (branch: string) =>
       `The ${branch} branch is no longer available. Please empty your cart and choose another branch.`,
+    branchClosed: (branch: string) =>
+      `The ${branch} branch is currently closed: the order cannot be sent. Try again when it reopens, or empty your cart to choose an open branch.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `These products are not available at the ${branch} branch: ${products}. Remove them from your cart to continue.`,
     selectZone: "-- Select your delivery area --",

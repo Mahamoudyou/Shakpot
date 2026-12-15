@@ -7,17 +7,20 @@ import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Settings, Menu, X } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { useHomeContent } from "@/lib/useHomeContent";
 
 export function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { settings } = useSiteSettings();
   const { t } = useI18n();
+  const { text } = useHomeContent();
 
+  // Libellés modifiables dans Paramètres → Apparence → Personnaliser (vide = lien masqué)
   const navLinks = [
-    { name: t.header.home, href: "/" },
-    { name: t.header.menu, href: "#menu" },
-    { name: t.header.delivery, href: "#livraison" },
-  ];
+    { name: text("nav_home"), href: "/" },
+    { name: text("nav_menu"), href: "#menu" },
+    { name: text("nav_delivery"), href: "#livraison" },
+  ].filter((link) => link.name);
 
   const isClassic = settings.headerStyle === "classic";
 
@@ -74,7 +77,7 @@ export function Header() {
       <nav className="flex flex-col py-4 px-4 space-y-4">
         {navLinks.map((link) => (
           <Link
-            key={link.name}
+            key={link.href}
             href={link.href}
             className="text-base font-medium text-foreground hover:text-primary-600 transition-colors"
             onClick={() => setIsMobileMenuOpen(false)}
@@ -98,7 +101,7 @@ export function Header() {
         <nav className="hidden md:block bg-primary-600">
           <ul className="container mx-auto px-4 flex items-center justify-center divide-x divide-on-primary/25">
             {navLinks.map((link) => (
-              <li key={link.name}>
+              <li key={link.href}>
                 <Link
                   href={link.href}
                   className="block px-8 py-2.5 text-sm font-semibold uppercase tracking-wider text-on-primary/90 hover:text-on-primary hover:bg-black/10 transition-colors"
@@ -123,7 +126,7 @@ export function Header() {
         <nav className="hidden md:flex items-center space-x-8">
           {navLinks.map((link) => (
             <Link
-              key={link.name}
+              key={link.href}
               href={link.href}
               className="text-sm font-medium text-muted hover:text-foreground transition-colors"
             >

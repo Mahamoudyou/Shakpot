@@ -77,6 +77,9 @@ export const fr = {
     errorInvalidBranch: "Veuillez sélectionner une branche valide.",
     notAvailableInBranch: (branch: string) => `Ce produit n'est pas disponible dans la branche ${branch}.`,
     notAvailableAnywhere: "Ce produit n'est disponible dans aucune branche ouverte pour le moment.",
+    branchClosed: (branch: string) => `La branche ${branch} est actuellement fermée.`,
+    branchClosedShort: "Fermée",
+    allBranchesClosed: "Toutes les branches qui proposent ce produit sont fermées pour le moment.",
     availableOnlyIn: "Disponible uniquement dans les branches ci-dessous.",
     errorMissingChoices: (groups: string) =>
       `Veuillez sélectionner votre choix pour : « ${groups} » avant d'ajouter au panier.`,
@@ -142,6 +145,7 @@ export const fr = {
       }${reason ? ` pour ${reason}` : ""}. Nous vous prions de nous excuser pour ce désagrément et serons ravis de vous retrouver dès notre réouverture.`,
     reopening: "Réouverture",
     nextOpening: (day: string, time: string) => `${day} à ${time}`,
+    opensShort: (when: string) => `Ouvre ${when}`,
     today: "aujourd'hui",
     tomorrow: "demain",
     hoursTitle: "Horaires d'ouverture :",
@@ -195,6 +199,8 @@ export const fr = {
       `La livraison n'est pas disponible pour la branche ${branch}. Choisissez un autre mode de commande.`,
     branchUnavailable: (branch: string) =>
       `La branche ${branch} n'est plus disponible. Videz votre panier puis choisissez une autre branche.`,
+    branchClosed: (branch: string) =>
+      `La branche ${branch} est actuellement fermée : la commande ne peut pas être envoyée. Réessayez à sa réouverture, ou videz votre panier pour choisir une branche ouverte.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Ces produits ne sont pas disponibles dans la branche ${branch} : ${products}. Retirez-les de votre panier pour continuer.`,
     selectZone: "-- Sélectionnez votre zone de livraison --",

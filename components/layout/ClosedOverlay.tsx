@@ -5,7 +5,9 @@ import Link from "next/link";
 import { CalendarX2, Clock, Lock, Settings } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
-import { useRestaurantStatus } from "@/lib/useRestaurantStatus";
+import { nextOpeningLabel, useRestaurantStatus } from "@/lib/useRestaurantStatus";
+import { useDelivery } from "@/lib/context/DeliveryContext";
+import { BranchHoursList } from "@/components/shared/BranchHoursList";
 import { formatLocalDate, toMinutes } from "@/lib/businessHours";
 
 /**
@@ -18,6 +20,8 @@ export function ClosedOverlay() {
   const status = useRestaurantStatus();
   const { settings } = useSiteSettings();
   const { t, language } = useI18n();
+  const { activeBranches, branchHoursEnabled } = useDelivery();
+  const showBranchHours = branchHoursEnabled && activeBranches.length > 0;
   const isClosed = status !== null && !status.open;
 
   // Empêche le défilement de la page tant que l'écran de fermeture est affiché
@@ -46,9 +50,7 @@ export function ClosedOverlay() {
   } else {
     message = status.reason === "dayClosed" ? t.closed.closedToday : t.closed.currentlyClosed;
     if (status.next) {
-      const day =
-        status.next.inDays === 0 ? t.closed.today : status.next.inDays === 1 ? t.closed.tomorrow : days[status.next.day];
-      reopening = t.closed.nextOpening(day, status.next.time);
+      reopening = nextOpeningLabel(t, status.next);
     }
   }
 
@@ -78,11 +80,14 @@ export function ClosedOverlay() {
           </p>
         )}
 
-        {settings.hoursEnabled && (
+        {(settings.hoursEnabled || showBranchHours) && (
           <div className="mt-6 text-left">
             <p className="flex items-center justify-center gap-2 text-sm text-muted mb-3">
               <Clock className="w-4 h-4" /> {t.closed.hoursTitle}
             </p>
+            {showBranchHours ? (
+              <BranchHoursList tone="surface" />
+            ) : (
             <ul className="space-y-1.5 text-sm max-w-xs mx-auto">
               {settings.openingHours.map((d, i) => (
                 <li key={i} className="flex justify-between gap-4">
@@ -97,6 +102,7 @@ export function ClosedOverlay() {
                 </li>
               ))}
             </ul>
+            )}
           </div>
         )}
 

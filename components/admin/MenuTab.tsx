@@ -19,6 +19,9 @@ import {
 } from "lucide-react";
 import { Category, Product, VariationGroup } from "@/types";
 import { useDelivery } from "@/lib/context/DeliveryContext";
+import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import type { Translations } from "@/lib/translations";
+import { TranslationsEditor } from "./settings/TranslationFields";
 import { uploadProductImage } from "@/lib/supabase/storage";
 import {
   DISPLAY_ORDER_MAX,
@@ -54,6 +57,7 @@ export function MenuTab({
   const { price: formatAmount, symbol } = useAdminCurrency();
   // V5.14 : branches du restaurant (Supabase), pour la disponibilité du produit par branche
   const { branches } = useDelivery();
+  const { settings } = useSiteSettings();
   const allBranchIds = useMemo(() => branches.map((b) => b.id), [branches]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("all");
@@ -71,6 +75,8 @@ export function MenuTab({
   const [isPromotion, setIsPromotion] = useState(false);
   const [promotionPrice, setPromotionPrice] = useState<number>(0);
   const [description, setDescription] = useState("");
+  // V5.15 : traductions de la description (langue absente = description d'origine affichée)
+  const [descriptionTranslations, setDescriptionTranslations] = useState<Translations>({});
   // Ordre d'affichage (texte libre du champ ; vide = sans numéro)
   const [displayOrder, setDisplayOrder] = useState("");
   // Rang des groupes de variantes sur la fiche de CE produit (texte des champs ; vide = sans rang)
@@ -98,6 +104,7 @@ export function MenuTab({
     setIsPromotion(false);
     setPromotionPrice(0);
     setDescription("");
+    setDescriptionTranslations({});
     setDisplayOrder("");
     setVariantRanks({});
     setImageUrl("");
@@ -119,6 +126,7 @@ export function MenuTab({
     setIsPromotion(Boolean(p.is_promotion));
     setPromotionPrice(p.promotion_price || 0);
     setDescription(p.description || "");
+    setDescriptionTranslations(p.description_translations ?? {});
     setDisplayOrder(p.display_order ? String(p.display_order) : "");
     setVariantRanks(
       Object.fromEntries(Object.entries(p.variation_order ?? {}).map(([id, rank]) => [id, String(rank)]))
@@ -251,6 +259,7 @@ export function MenuTab({
         name: name.trim(),
         slug: editingProduct.slug || slug,
         description: description.trim(),
+        description_translations: descriptionTranslations,
         price: finalPrice,
         category_id: categoryId,
         image_url: finalImageUrl.trim() || undefined,
@@ -266,6 +275,7 @@ export function MenuTab({
         name: name.trim(),
         slug,
         description: description.trim(),
+        description_translations: descriptionTranslations,
         price: finalPrice,
         category_id: categoryId,
         image_url: finalImageUrl.trim() || undefined,
@@ -862,6 +872,16 @@ export function MenuTab({
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-surface text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                    />
+                    <TranslationsEditor
+                      key={editingProduct?.id ?? "new"}
+                      id="product-description-translation"
+                      settings={settings}
+                      original={description}
+                      translations={descriptionTranslations}
+                      max={2000}
+                      disabled={false}
+                      onChange={setDescriptionTranslations}
                     />
                   </div>
                 </div>

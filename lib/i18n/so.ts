@@ -79,6 +79,9 @@ export const so: Dictionary = {
     errorInvalidBranch: "Fadlan dooro laan sax ah.",
     notAvailableInBranch: (branch: string) => `Badeecadan laga heli maayo laanta ${branch}.`,
     notAvailableAnywhere: "Badeecadan hadda laga heli maayo laan furan oo kale.",
+    branchClosed: (branch: string) => `Laanta ${branch} hadda way xiran tahay.`,
+    branchClosedShort: "Xiran",
+    allBranchesClosed: "Dhammaan laamaha bixiya alaabtan hadda way xiran yihiin.",
     availableOnlyIn: "Waxaa laga heli karaa oo keliya laamaha hoose.",
     errorMissingChoices: (groups: string) =>
       `Fadlan samee doorashadaada: “${groups}” ka hor intaadan dambiisha ku darin.`,
@@ -144,6 +147,7 @@ export const so: Dictionary = {
       }${reason ? ` (${reason})` : ""}. Raali ahaw dhibaatada; waxaan ku faraxsanaan doonnaa inaan ku soo dhaweyno marka aan dib u furno.`,
     reopening: "Dib u furitaan",
     nextOpening: (day: string, time: string) => `${day} saacadda ${time}`,
+    opensShort: (when: string) => `Waxay furmaysaa ${when}`,
     today: "maanta",
     tomorrow: "berri",
     hoursTitle: "Saacadaha furitaanka:",
@@ -199,6 +203,8 @@ export const so: Dictionary = {
       `Laanta ${branch} ma bixiso gaarsiin. Fadlan dooro nooc kale oo dalab ah.`,
     branchUnavailable: (branch: string) =>
       `Laanta ${branch} hadda lama heli karo. Madhi dambiishaada, kadibna dooro laan kale.`,
+    branchClosed: (branch: string) =>
+      `Laanta ${branch} hadda way xiran tahay: dalabka lama diri karo. Isku day mar kale marka ay furanto, ama madhi gaadhigaaga si aad u doorato laan furan.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Badeecadahan laga heli maayo laanta ${branch}: ${products}. Ka saar dambiishaada si aad u sii wadato.`,
     selectZone: "-- Dooro aagga gaarsiinta --",

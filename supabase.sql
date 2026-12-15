@@ -1,6 +1,16 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.14 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.15 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.15 :
+--   * Traductions des contenus saisis par le restaurant : products.description_translations,
+--     restaurants.description_translations, restaurants.home_delivery → "translations"
+--     (langues fr, en, am, om, so ; traduction absente = texte d'origine)
+--   * Premier thème personnalisable (Paramètres → Apparence) : restaurants.home_content
+--     (Hero, menu, en-tête, pied de page) et RPC admin_update_home_content
+--   * Horaires PAR BRANCHE : restaurants.branch_hours_enabled, branches.opening_hours
+--     (NULL = non configurés = branche fermée quand l'option est active), RPC admin_save_branch_hours,
+--     fonctions schedule_is_open / branch_is_open ; create_order_with_items refuse une branche fermée
 --
 -- V5.14 :
 --   * Disponibilité des produits PAR BRANCHE (products.branch_slugs, NULL = toutes les branches) ;
@@ -166,6 +176,12 @@ ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS home_delivery JSONB;
 -- V5.11 : langues activées et leur périmètre : {"fr":"both","en":"client","am":"admin"}
 -- (client = site public, admin = administration, both = les deux). NULL = langue par défaut seule.
 ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS language_scopes JSONB;
+-- V5.15 : traductions de la description : {"en":"…","so":"…"}. NULL = aucune (texte d'origine affiché).
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS description_translations JSONB;
+-- V5.15 : contenu personnalisé du premier thème (Paramètres → Apparence). NULL = contenu d'origine du site.
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS home_content JSONB;
+-- V5.15 : horaires indépendants par branche (branches.opening_hours). false = horaires généraux seuls.
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS branch_hours_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Insertion idempotente du restaurant principal.
 -- V5.3 : DO NOTHING → relancer le script n'écrase plus les paramètres modifiés dans l'administration.
@@ -271,6 +287,10 @@ BEGIN
     WHERE r.id = b.restaurant_id;
   END IF;
 END $branch_services$;
+
+-- V5.15 : horaires propres à la branche, 7 jours (lundi → dimanche) : [{closed, open "HH:MM", close "HH:MM"}].
+-- Utilisés uniquement si restaurants.branch_hours_enabled ; NULL = non configurés (branche alors fermée).
+ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS opening_hours JSONB;
 
 INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
 VALUES
@@ -703,6 +723,8 @@ ALTER TABLE public.products ALTER COLUMN price DROP NOT NULL;
 -- V5.14 : branches où le produit est disponible (slugs de public.branches).
 -- NULL = toutes les branches (cas de tous les produits existants : aucun ne devient indisponible).
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS branch_slugs TEXT[];
+-- V5.15 : traductions de la description : {"en":"…","so":"…"}. NULL = aucune (texte d'origine affiché).
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description_translations JSONB;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_price_non_negative') THEN
     ALTER TABLE public.products ADD CONSTRAINT products_price_non_negative CHECK (price IS NULL OR price >= 0) NOT VALID;
@@ -967,6 +989,57 @@ AS $$
     ELSE NULL END;
 $$;
 
+-- V5.15 : une semaine d'horaires est-elle ouverte à l'heure locale p_local ? (même règle que isOpenAt,
+-- lib/businessHours.ts). Horaires absents ou illisibles = fermé.
+CREATE OR REPLACE FUNCTION public.schedule_is_open(p_hours JSONB, p_local TIMESTAMP)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_dow INTEGER;
+  v_min INTEGER;
+  v_day JSONB;
+  v_o INTEGER;
+  v_c INTEGER;
+BEGIN
+  IF p_local IS NULL OR jsonb_typeof(p_hours) IS DISTINCT FROM 'array' THEN
+    RETURN false;
+  END IF;
+
+  v_dow := EXTRACT(ISODOW FROM p_local)::INTEGER - 1; -- 0 = lundi
+  v_min := EXTRACT(HOUR FROM p_local)::INTEGER * 60 + EXTRACT(MINUTE FROM p_local)::INTEGER;
+
+  -- Horaires du jour
+  v_day := p_hours -> v_dow;
+  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
+    v_o := public.hhmm_to_minutes(v_day ->> 'open');
+    v_c := public.hhmm_to_minutes(v_day ->> 'close');
+    IF v_o IS NOT NULL AND v_c IS NOT NULL THEN
+      IF v_o = v_c THEN
+        RETURN true;
+      END IF;
+      IF (v_c > v_o AND v_min >= v_o AND v_min < v_c) OR (v_c <= v_o AND v_min >= v_o) THEN
+        RETURN true;
+      END IF;
+    END IF;
+  END IF;
+
+  -- Débordement après minuit des horaires de la veille (ex. 18:00 → 02:00)
+  v_day := p_hours -> ((v_dow + 6) % 7);
+  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
+    v_o := public.hhmm_to_minutes(v_day ->> 'open');
+    v_c := public.hhmm_to_minutes(v_day ->> 'close');
+    IF v_o IS NOT NULL AND v_c IS NOT NULL AND v_c < v_o AND v_c > 0 AND v_min < v_c THEN
+      RETURN true;
+    END IF;
+  END IF;
+
+  RETURN false;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.restaurant_closed_reason(p_restaurant_id UUID, p_at TIMESTAMPTZ DEFAULT now())
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -981,16 +1054,12 @@ DECLARE
   v_closure_end DATE;
   v_hours_enabled BOOLEAN;
   v_hours JSONB;
+  v_branch_mode BOOLEAN;
   v_local TIMESTAMP;
-  v_dow INTEGER;
-  v_min INTEGER;
-  v_day JSONB;
-  v_o INTEGER;
-  v_c INTEGER;
 BEGIN
   SELECT coalesce(nullif(timezone, ''), 'Africa/Djibouti'), coalesce(closure_enabled, false), closure_start, closure_end,
-         coalesce(opening_hours_enabled, false), opening_hours
-  INTO v_tz, v_closure_enabled, v_closure_start, v_closure_end, v_hours_enabled, v_hours
+         coalesce(opening_hours_enabled, false), opening_hours, branch_hours_enabled
+  INTO v_tz, v_closure_enabled, v_closure_start, v_closure_end, v_hours_enabled, v_hours, v_branch_mode
   FROM public.restaurants
   WHERE id = p_restaurant_id;
 
@@ -1006,45 +1075,77 @@ BEGIN
     RETURN 'exceptional';
   END IF;
 
-  -- 2. Horaires d'ouverture (désactivés = ouvert à toute heure)
+  -- 2. V5.15 : horaires par branche. Le restaurant est ouvert dès qu'UNE branche active est ouverte
+  --    (la branche de la commande est contrôlée séparément par branch_is_open).
+  IF v_branch_mode AND EXISTS (
+    SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND is_active = true
+  ) THEN
+    IF EXISTS (
+      SELECT 1 FROM public.branches
+      WHERE restaurant_id = p_restaurant_id AND is_active = true
+        AND public.schedule_is_open(opening_hours, v_local)
+    ) THEN
+      RETURN NULL;
+    END IF;
+    RETURN 'hours';
+  END IF;
+
+  -- 3. Horaires généraux (désactivés = ouvert à toute heure)
   IF NOT v_hours_enabled OR jsonb_typeof(v_hours) IS DISTINCT FROM 'array' THEN
     RETURN NULL;
   END IF;
-
-  v_dow := EXTRACT(ISODOW FROM v_local)::INTEGER - 1; -- 0 = lundi
-  v_min := EXTRACT(HOUR FROM v_local)::INTEGER * 60 + EXTRACT(MINUTE FROM v_local)::INTEGER;
-
-  -- Horaires du jour
-  v_day := v_hours -> v_dow;
-  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
-    v_o := public.hhmm_to_minutes(v_day ->> 'open');
-    v_c := public.hhmm_to_minutes(v_day ->> 'close');
-    IF v_o IS NOT NULL AND v_c IS NOT NULL THEN
-      IF v_o = v_c THEN
-        RETURN NULL;
-      END IF;
-      IF (v_c > v_o AND v_min >= v_o AND v_min < v_c) OR (v_c <= v_o AND v_min >= v_o) THEN
-        RETURN NULL;
-      END IF;
-    END IF;
-  END IF;
-
-  -- Débordement après minuit des horaires de la veille (ex. 18:00 → 02:00)
-  v_day := v_hours -> ((v_dow + 6) % 7);
-  IF v_day IS NOT NULL AND coalesce((v_day ->> 'closed')::BOOLEAN, false) = false THEN
-    v_o := public.hhmm_to_minutes(v_day ->> 'open');
-    v_c := public.hhmm_to_minutes(v_day ->> 'close');
-    IF v_o IS NOT NULL AND v_c IS NOT NULL AND v_c < v_o AND v_c > 0 AND v_min < v_c THEN
-      RETURN NULL;
-    END IF;
+  IF public.schedule_is_open(v_hours, v_local) THEN
+    RETURN NULL;
   END IF;
 
   RETURN 'hours';
 END;
 $$;
 
+-- V5.15 : cette branche peut-elle recevoir une commande à l'instant p_at ?
+-- Option « horaires par branche » désactivée : horaires généraux. Activée : horaires propres de la
+-- branche (non configurés = fermée). La fermeture exceptionnelle ferme toujours toutes les branches.
+CREATE OR REPLACE FUNCTION public.branch_is_open(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_at TIMESTAMPTZ DEFAULT now()
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_branch_mode BOOLEAN;
+  v_tz TEXT;
+  v_hours JSONB;
+BEGIN
+  SELECT branch_hours_enabled, coalesce(nullif(timezone, ''), 'Africa/Djibouti')
+  INTO v_branch_mode, v_tz
+  FROM public.restaurants
+  WHERE id = p_restaurant_id;
+
+  SELECT opening_hours INTO v_hours
+  FROM public.branches
+  WHERE restaurant_id = p_restaurant_id
+    AND slug = lower(trim(coalesce(p_branch_slug, '')))
+    AND is_active = true;
+  IF NOT FOUND OR public.restaurant_closed_reason(p_restaurant_id, p_at) IS NOT NULL THEN
+    RETURN false;
+  END IF;
+
+  IF NOT coalesce(v_branch_mode, false) THEN
+    RETURN true;
+  END IF;
+  RETURN public.schedule_is_open(v_hours, p_at AT TIME ZONE v_tz);
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.hhmm_to_minutes(TEXT) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.restaurant_closed_reason(UUID, TIMESTAMPTZ) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.schedule_is_open(JSONB, TIMESTAMP) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.branch_is_open(UUID, TEXT, TIMESTAMPTZ) TO anon, authenticated, service_role;
 
 -- ------------------------------------------------------------------------------
 -- V5.8 : livraison gratuite (Paramètres → Livraison → Livraison gratuite)
@@ -1301,6 +1402,12 @@ BEGIN
     SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND is_active = true
   ) THEN
     RAISE EXCEPTION 'Veuillez choisir la branche qui prépare votre commande.';
+  END IF;
+
+  -- 4 bis (horaires). V5.15 : la branche choisie doit être ouverte maintenant. Une branche fermée
+  -- n'empêche jamais de commander dans une autre branche ouverte.
+  IF v_branch_slug IS NOT NULL AND NOT public.branch_is_open(p_restaurant_id, v_branch_slug) THEN
+    RAISE EXCEPTION 'La branche % est actuellement fermée : choisissez une branche ouverte ou réessayez pendant ses horaires d''ouverture.', v_branch_name;
   END IF;
 
   IF v_branch_slug IS NOT NULL THEN
@@ -2134,6 +2241,107 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_toggle_product_availability FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_product_availability TO authenticated, service_role;
 
+-- ------------------------------------------------------------------------------
+-- V5.15 : contrôle des traductions saisies dans l'administration (usage interne des RPC admin_*).
+-- Langues prises en charge : fr, en, am, om, so. Une traduction vide est retirée (texte d'origine affiché).
+-- ------------------------------------------------------------------------------
+-- Un seul texte : {"en":"…"} → {"en":"…"} ou NULL
+CREATE OR REPLACE FUNCTION public.clean_translations(p_raw JSONB, p_max INTEGER)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_lang TEXT;
+  v_value JSONB;
+  v_text TEXT;
+  v_out JSONB := '{}'::JSONB;
+BEGIN
+  IF p_raw IS NULL OR jsonb_typeof(p_raw) = 'null' THEN
+    RETURN NULL;
+  END IF;
+  IF jsonb_typeof(p_raw) <> 'object' THEN
+    RAISE EXCEPTION 'Format des traductions invalide.';
+  END IF;
+  FOR v_lang, v_value IN SELECT key, value FROM jsonb_each(p_raw)
+  LOOP
+    IF v_lang NOT IN ('fr', 'en', 'am', 'om', 'so') THEN
+      RAISE EXCEPTION 'Langue non prise en charge : %', v_lang;
+    END IF;
+    CONTINUE WHEN jsonb_typeof(v_value) = 'null';
+    IF jsonb_typeof(v_value) <> 'string' THEN
+      RAISE EXCEPTION 'Format des traductions invalide.';
+    END IF;
+    v_text := btrim(v_value #>> '{}', E' \n\r\t');
+    CONTINUE WHEN v_text = '';
+    IF length(v_text) > p_max THEN
+      RAISE EXCEPTION 'Traduction trop longue (% caractères maximum).', p_max;
+    END IF;
+    v_out := v_out || jsonb_build_object(v_lang, v_text);
+  END LOOP;
+  RETURN nullif(v_out, '{}'::JSONB);
+END;
+$$;
+
+-- Plusieurs textes : {"en":{"title":"…"}} ; p_limits = {"<champ autorisé>": longueur maximum}
+CREATE OR REPLACE FUNCTION public.clean_field_translations(p_raw JSONB, p_limits JSONB)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_lang TEXT;
+  v_fields JSONB;
+  v_key TEXT;
+  v_value JSONB;
+  v_text TEXT;
+  v_clean JSONB;
+  v_out JSONB := '{}'::JSONB;
+BEGIN
+  IF p_raw IS NULL OR jsonb_typeof(p_raw) = 'null' THEN
+    RETURN v_out;
+  END IF;
+  IF jsonb_typeof(p_raw) <> 'object' THEN
+    RAISE EXCEPTION 'Format des traductions invalide.';
+  END IF;
+  FOR v_lang, v_fields IN SELECT key, value FROM jsonb_each(p_raw)
+  LOOP
+    IF v_lang NOT IN ('fr', 'en', 'am', 'om', 'so') THEN
+      RAISE EXCEPTION 'Langue non prise en charge : %', v_lang;
+    END IF;
+    IF jsonb_typeof(v_fields) <> 'object' THEN
+      RAISE EXCEPTION 'Format des traductions invalide.';
+    END IF;
+    v_clean := '{}'::JSONB;
+    FOR v_key, v_value IN SELECT key, value FROM jsonb_each(v_fields)
+    LOOP
+      IF NOT (p_limits ? v_key) THEN
+        RAISE EXCEPTION 'Champ de traduction inconnu : %', v_key;
+      END IF;
+      CONTINUE WHEN jsonb_typeof(v_value) = 'null';
+      IF jsonb_typeof(v_value) <> 'string' THEN
+        RAISE EXCEPTION 'Format des traductions invalide.';
+      END IF;
+      v_text := btrim(v_value #>> '{}', E' \n\r\t');
+      CONTINUE WHEN v_text = '';
+      IF length(v_text) > (p_limits ->> v_key)::INTEGER THEN
+        RAISE EXCEPTION 'Traduction trop longue (% caractères maximum).', p_limits ->> v_key;
+      END IF;
+      v_clean := v_clean || jsonb_build_object(v_key, v_text);
+    END LOOP;
+    IF v_clean <> '{}'::JSONB THEN
+      v_out := v_out || jsonb_build_object(v_lang, v_clean);
+    END IF;
+  END LOOP;
+  RETURN v_out;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.clean_translations(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.clean_field_translations(JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+
 -- V5.10 : nouveau paramètre p_display_order. L'ancienne signature (11 paramètres) est supprimée
 -- pour éviter toute ambiguïté d'appel ; les appels sans p_display_order restent valides (DEFAULT NULL).
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN);
@@ -2141,6 +2349,8 @@ DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER);
 -- V5.14 : nouveau paramètre p_branch_slugs (branches où le produit est disponible).
 DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB);
+-- V5.15 : nouveau paramètre p_description_translations (traductions de la description).
+DROP FUNCTION IF EXISTS public.admin_upsert_product(UUID, UUID, UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER, TEXT, BOOLEAN, BOOLEAN, INTEGER, JSONB, TEXT[]);
 
 CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_product_id UUID,
@@ -2156,7 +2366,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_product(
   p_is_promotion BOOLEAN DEFAULT false,
   p_display_order INTEGER DEFAULT NULL,
   p_variation_order JSONB DEFAULT NULL,
-  p_branch_slugs TEXT[] DEFAULT NULL
+  p_branch_slugs TEXT[] DEFAULT NULL,
+  p_description_translations JSONB DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2170,6 +2381,7 @@ DECLARE
   v_vo_value JSONB;
   v_branch_slugs TEXT[] := NULL;
   v_all_branches TEXT[];
+  v_translations JSONB;
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
     RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
@@ -2244,6 +2456,9 @@ BEGIN
     END IF;
   END IF;
 
+  -- V5.15 : traductions de la description. NULL = traductions actuelles conservées ; {} = aucune.
+  v_translations := public.clean_translations(p_description_translations, 2000);
+
   -- Slug unique par restaurant : suffixe automatique en cas de doublon de nom
   v_slug := coalesce(nullif(trim(p_slug), ''), 'produit');
   IF EXISTS (
@@ -2255,11 +2470,12 @@ BEGIN
 
   INSERT INTO public.products (
     id, restaurant_id, category_id, name, slug, description,
-    price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, branch_slugs, updated_at
+    price, promotion_price, image_url, is_available, is_promotion, display_order, variation_order, branch_slugs,
+    description_translations, updated_at
   ) VALUES (
     p_product_id, p_restaurant_id, p_category_id, trim(p_name), v_slug, trim(coalesce(p_description, '')),
     p_price, p_promotion_price, nullif(trim(coalesce(p_image_url, '')), ''), p_is_available, p_is_promotion,
-    p_display_order, p_variation_order, v_branch_slugs, timezone('utc'::text, now())
+    p_display_order, p_variation_order, v_branch_slugs, v_translations, timezone('utc'::text, now())
   )
   ON CONFLICT (id) DO UPDATE SET
     category_id = EXCLUDED.category_id,
@@ -2274,6 +2490,7 @@ BEGIN
     display_order = EXCLUDED.display_order,
     variation_order = CASE WHEN p_variation_order IS NULL THEN public.products.variation_order ELSE EXCLUDED.variation_order END,
     branch_slugs = CASE WHEN p_branch_slugs IS NULL THEN public.products.branch_slugs ELSE EXCLUDED.branch_slugs END,
+    description_translations = CASE WHEN p_description_translations IS NULL THEN public.products.description_translations ELSE EXCLUDED.description_translations END,
     updated_at = timezone('utc'::text, now());
 
   RETURN jsonb_build_object('success', true, 'product_id', p_product_id, 'slug', v_slug);
@@ -2754,6 +2971,10 @@ BEGIN
   UPDATE public.restaurants
   SET name = v_name,
       description = v_description,
+      -- V5.15 : traductions de la description (clé absente = traductions actuelles conservées)
+      description_translations = CASE WHEN p_settings ? 'description_translations'
+        THEN public.clean_translations(p_settings -> 'description_translations', 500)
+        ELSE description_translations END,
       email = v_email,
       logo_url = v_logo,
       cover_url = v_cover,
@@ -3430,6 +3651,7 @@ DECLARE
   v_row public.restaurants%ROWTYPE;
   v_key TEXT;
   v_limits CONSTANT JSONB := '{"badge": 60, "text": 400, "time_note": 40, "area_note": 40, "footnote": 120}'::JSONB;
+  v_tr JSONB;
 BEGIN
   IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
     RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
@@ -3484,7 +3706,9 @@ BEGIN
         RAISE EXCEPTION 'Numéro d''appel invalide : %', coalesce(v_item ->> 'number', '');
       END IF;
       IF length(v_label) > 40 THEN RAISE EXCEPTION 'Libellé de bouton trop long (40 caractères maximum).'; END IF;
-      v_calls := v_calls || jsonb_build_object('label', v_label, 'number', v_number);
+      v_tr := public.clean_field_translations(v_item -> 'translations', '{"label": 40}'::JSONB);
+      v_calls := v_calls || (jsonb_build_object('label', v_label, 'number', v_number)
+        || CASE WHEN v_tr = '{}'::JSONB THEN v_tr ELSE jsonb_build_object('translations', v_tr) END);
     END LOOP;
   END IF;
 
@@ -3509,7 +3733,9 @@ BEGIN
       IF length(v_message) > 300 THEN
         RAISE EXCEPTION 'Message WhatsApp trop long (300 caractères maximum).';
       END IF;
-      v_whatsapps := v_whatsapps || jsonb_build_object('label', v_label, 'name', v_name, 'number', v_number, 'message', v_message);
+      v_tr := public.clean_field_translations(v_item -> 'translations', '{"label": 40, "name": 40, "message": 300}'::JSONB);
+      v_whatsapps := v_whatsapps || (jsonb_build_object('label', v_label, 'name', v_name, 'number', v_number, 'message', v_message)
+        || CASE WHEN v_tr = '{}'::JSONB THEN v_tr ELSE jsonb_build_object('translations', v_tr) END);
     END LOOP;
   END IF;
 
@@ -3529,11 +3755,22 @@ BEGIN
       IF length(v_number) > 500 OR v_number !~ '^(https://[^\s"<>]+|/[^\s"<>]*|#[A-Za-z0-9_-]+|mailto:[^\s"<>]+)$' THEN
         RAISE EXCEPTION 'Lien de bouton invalide : %', v_number;
       END IF;
-      v_links := v_links || jsonb_build_object('label', v_label, 'url', v_number);
+      v_tr := public.clean_field_translations(v_item -> 'translations', '{"label": 40}'::JSONB);
+      v_links := v_links || (jsonb_build_object('label', v_label, 'url', v_number)
+        || CASE WHEN v_tr = '{}'::JSONB THEN v_tr ELSE jsonb_build_object('translations', v_tr) END);
     END LOOP;
   END IF;
 
   v_result := v_result || jsonb_build_object('calls', v_calls, 'whatsapps', v_whatsapps, 'links', v_links);
+
+  -- V5.15 : traductions des textes (clé absente = traductions actuelles conservées)
+  IF p_settings ? 'translations' THEN
+    v_tr := public.clean_field_translations(p_settings -> 'translations', v_limits || '{"title": 80}'::JSONB);
+  ELSE
+    SELECT coalesce(home_delivery -> 'translations', '{}'::JSONB) INTO v_tr
+    FROM public.restaurants WHERE id = p_restaurant_id;
+  END IF;
+  v_result := v_result || jsonb_build_object('translations', coalesce(v_tr, '{}'::JSONB));
 
   UPDATE public.restaurants
   SET home_delivery = v_result,
@@ -3551,6 +3788,215 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_update_home_delivery FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_update_home_delivery TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.15 : Paramètres → Apparence → premier thème « Modern » : Hero, menu, en-tête et pied de page.
+-- restaurants.home_content = {
+--   texts: {"<champ>": "texte"}      champ absent = texte d'origine ; texte vide = élément masqué
+--   translations: {"en": {"<champ>": "texte"}},
+--   hero_image_url, hero_buttons: [{label, url, translations}] (NULL = bouton d'origine), terms_url }
+-- Les champs autorisés et leurs longueurs sont les mêmes que dans lib/homeContent.ts.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_update_home_content(
+  p_restaurant_id UUID,
+  p_settings JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_limits CONSTANT JSONB := '{
+    "hero_tagline": 80, "hero_title": 80, "hero_title_highlight": 80, "hero_description": 300,
+    "hero_info1_label": 40, "hero_info1_value": 40, "hero_info2_label": 40, "hero_info2_value": 40,
+    "hero_info3_label": 40, "hero_info3_value": 40,
+    "hero_badge1_label": 30, "hero_badge1_title": 40, "hero_badge1_text": 60,
+    "hero_badge2_rating": 20, "hero_badge2_reviews": 40, "hero_badge2_title": 60, "hero_badge2_text": 60,
+    "hero_badge3_text": 60,
+    "nav_home": 30, "nav_menu": 30, "nav_delivery": 30,
+    "menu_title": 80, "menu_subtitle": 200, "menu_search": 80, "menu_all": 30,
+    "footer_tagline": 80, "footer_hours_title": 40, "footer_cart_title": 40, "footer_cart_ready": 120,
+    "footer_cart_empty": 160, "footer_no_products": 120, "footer_discover": 60, "footer_checkout": 40,
+    "footer_terms": 60, "footer_rights": 80
+  }'::JSONB;
+  v_url_format CONSTANT TEXT := '^(https://[^\s"<>]+|/[^\s"<>]*|#[A-Za-z0-9_-]+|mailto:[^\s"<>]+)$';
+  v_texts JSONB := '{}'::JSONB;
+  v_buttons JSONB := NULL;
+  v_key TEXT;
+  v_value JSONB;
+  v_text TEXT;
+  v_url TEXT;
+  v_image TEXT;
+  v_terms TEXT;
+  v_item JSONB;
+  v_tr JSONB;
+  v_row public.restaurants%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+  IF p_settings IS NULL OR jsonb_typeof(p_settings) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+
+  -- Textes
+  IF jsonb_typeof(coalesce(p_settings -> 'texts', '{}'::JSONB)) <> 'object' THEN
+    RAISE EXCEPTION 'Paramètres invalides.';
+  END IF;
+  FOR v_key, v_value IN SELECT key, value FROM jsonb_each(coalesce(p_settings -> 'texts', '{}'::JSONB))
+  LOOP
+    IF NOT (v_limits ? v_key) OR jsonb_typeof(v_value) <> 'string' THEN
+      RAISE EXCEPTION 'Texte inconnu ou invalide : %', v_key;
+    END IF;
+    v_text := btrim(v_value #>> '{}', E' \n\r\t');
+    IF length(v_text) > (v_limits ->> v_key)::INTEGER THEN
+      RAISE EXCEPTION 'Texte trop long (% caractères maximum).', v_limits ->> v_key;
+    END IF;
+    v_texts := v_texts || jsonb_build_object(v_key, v_text);
+  END LOOP;
+
+  -- Image principale du Hero
+  v_image := nullif(trim(coalesce(p_settings ->> 'hero_image_url', '')), '');
+  IF v_image IS NOT NULL AND (
+    length(v_image) > 1000 OR v_image !~* '^(https://|/)[^\s"<>]+\.(png|jpe?g|webp|gif|avif)(\?[^\s"<>]*)?$'
+  ) THEN
+    RAISE EXCEPTION 'Image du Hero invalide : utilisez une image PNG, JPG, WEBP, GIF ou AVIF.';
+  END IF;
+
+  -- Boutons du Hero (3 maximum ; NULL = bouton d'origine ; [] = aucun bouton)
+  IF jsonb_typeof(coalesce(p_settings -> 'hero_buttons', 'null'::JSONB)) <> 'null' THEN
+    IF jsonb_typeof(p_settings -> 'hero_buttons') <> 'array' OR jsonb_array_length(p_settings -> 'hero_buttons') > 3 THEN
+      RAISE EXCEPTION 'Maximum 3 boutons dans le Hero.';
+    END IF;
+    v_buttons := '[]'::JSONB;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_settings -> 'hero_buttons')
+    LOOP
+      IF jsonb_typeof(v_item) <> 'object' THEN RAISE EXCEPTION 'Format des boutons invalide.'; END IF;
+      v_text := regexp_replace(trim(coalesce(v_item ->> 'label', '')), '\s+', ' ', 'g');
+      v_url := trim(coalesce(v_item ->> 'url', ''));
+      IF v_text = '' OR length(v_text) > 40 THEN
+        RAISE EXCEPTION 'Chaque bouton doit avoir un texte (40 caractères maximum).';
+      END IF;
+      IF length(v_url) > 500 OR v_url !~ v_url_format THEN
+        RAISE EXCEPTION 'Lien de bouton invalide : %', v_url;
+      END IF;
+      v_tr := public.clean_field_translations(v_item -> 'translations', '{"label": 40}'::JSONB);
+      v_buttons := v_buttons || (jsonb_build_object('label', v_text, 'url', v_url)
+        || CASE WHEN v_tr = '{}'::JSONB THEN v_tr ELSE jsonb_build_object('translations', v_tr) END);
+    END LOOP;
+  END IF;
+
+  -- Lien « Conditions d'utilisation » du pied de page (facultatif)
+  v_terms := nullif(trim(coalesce(p_settings ->> 'terms_url', '')), '');
+  IF v_terms IS NOT NULL AND (length(v_terms) > 500 OR v_terms !~ v_url_format) THEN
+    RAISE EXCEPTION 'Lien des conditions d''utilisation invalide.';
+  END IF;
+
+  UPDATE public.restaurants
+  SET home_content = jsonb_build_object(
+        'texts', v_texts,
+        'translations', public.clean_field_translations(p_settings -> 'translations', v_limits),
+        'hero_image_url', v_image,
+        'hero_buttons', v_buttons,
+        'terms_url', v_terms
+      ),
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_home_content(UUID, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_home_content(UUID, JSONB) TO authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- V5.15 : Paramètres → Entreprise → Horaires d'ouverture → horaires par branche.
+-- p_branches = [{slug, hours}] : seules les branches envoyées sont modifiées. hours = 7 jours, ou null
+-- pour retirer les horaires (branche non configurée). Les horaires généraux ne sont jamais touchés.
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_save_branch_hours(
+  p_restaurant_id UUID,
+  p_enabled BOOLEAN,
+  p_branches JSONB DEFAULT '[]'::JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_item JSONB;
+  v_raw JSONB;
+  v_day JSONB;
+  v_hours JSONB;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : droits administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+  IF p_enabled IS NULL THEN
+    RAISE EXCEPTION 'Valeur d''activation invalide.';
+  END IF;
+  IF jsonb_typeof(coalesce(p_branches, '[]'::JSONB)) <> 'array' THEN
+    RAISE EXCEPTION 'Horaires des branches invalides.';
+  END IF;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(coalesce(p_branches, '[]'::JSONB))
+  LOOP
+    IF jsonb_typeof(v_item) <> 'object' OR NOT (v_item ? 'hours') THEN
+      RAISE EXCEPTION 'Horaires des branches invalides.';
+    END IF;
+    v_raw := v_item -> 'hours';
+    IF jsonb_typeof(v_raw) = 'null' THEN
+      v_hours := NULL;
+    ELSE
+      IF jsonb_typeof(v_raw) <> 'array' OR jsonb_array_length(v_raw) <> 7 THEN
+        RAISE EXCEPTION 'Horaires d''ouverture invalides (7 jours attendus).';
+      END IF;
+      v_hours := '[]'::JSONB;
+      FOR v_day IN SELECT * FROM jsonb_array_elements(v_raw)
+      LOOP
+        IF jsonb_typeof(v_day) <> 'object'
+           OR public.hhmm_to_minutes(coalesce(v_day ->> 'open', '')) IS NULL
+           OR public.hhmm_to_minutes(coalesce(v_day ->> 'close', '')) IS NULL THEN
+          RAISE EXCEPTION 'Horaire invalide (format attendu : HH:MM).';
+        END IF;
+        v_hours := v_hours || jsonb_build_array(jsonb_build_object(
+          'closed', coalesce((v_day ->> 'closed')::BOOLEAN, false),
+          'open', v_day ->> 'open',
+          'close', v_day ->> 'close'
+        ));
+      END LOOP;
+    END IF;
+
+    UPDATE public.branches
+    SET opening_hours = v_hours
+    WHERE restaurant_id = p_restaurant_id
+      AND slug = lower(trim(coalesce(v_item ->> 'slug', '')));
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+    END IF;
+  END LOOP;
+
+  UPDATE public.restaurants
+  SET branch_hours_enabled = p_enabled,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = p_restaurant_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  RETURN jsonb_build_object('success', true, 'enabled', p_enabled);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_save_branch_hours(UUID, BOOLEAN, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_save_branch_hours(UUID, BOOLEAN, JSONB) TO authenticated, service_role;
 
 -- ------------------------------------------------------------------------------
 -- V5.11 : Administration → Paiements. Méthodes de paiement PAR BRANCHE.

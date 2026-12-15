@@ -6,6 +6,7 @@
 // ==============================================================================
 
 import type { Database } from "@/types/database.types";
+import { WeeklySchedule, parseBranchHours } from "@/lib/businessHours";
 
 type BranchRow = Database["public"]["Tables"]["branches"]["Row"];
 type ZoneRow = Database["public"]["Tables"]["delivery_zones"]["Row"];
@@ -28,6 +29,8 @@ export interface Branch {
   /** Créneau de gratuité en minutes depuis minuit (heure locale du restaurant, fin exclue). */
   freeDeliveryStart: number | null;
   freeDeliveryEnd: number | null;
+  /** Horaires propres à la branche (Paramètres → Entreprise) ; null = non configurés (V5.15). */
+  openingHours: WeeklySchedule | null;
 }
 
 /** Offre de livraison gratuite telle qu'appliquée au panier (interrupteur général + branche). */
@@ -73,6 +76,7 @@ export function branchFromRow(row: Partial<BranchRow>): Branch | null {
     freeDeliveryEnabled: row.free_delivery_enabled === true,
     freeDeliveryStart: minuteOrNull(row.free_delivery_start),
     freeDeliveryEnd: minuteOrNull(row.free_delivery_end),
+    openingHours: parseBranchHours(row.opening_hours),
   };
 }
 

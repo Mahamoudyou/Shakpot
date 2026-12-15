@@ -79,6 +79,9 @@ export const om: Dictionary = {
     errorInvalidBranch: "Maaloo damee sirrii filadhaa.",
     notAvailableInBranch: (branch: string) => `Oomishni kun damee ${branch} keessatti hin argamu.`,
     notAvailableAnywhere: "Oomishni kun amma damee banaa kamiyyuu keessatti hin argamu.",
+    branchClosed: (branch: string) => `Dameen ${branch} yeroo ammaa cufaadha.`,
+    branchClosedShort: "Cufaa",
+    allBranchesClosed: "Dameewwan oomisha kana dhiheessan hundi yeroo ammaa cufaadha.",
     availableOnlyIn: "Damee armaan gadii qofa keessatti argama.",
     errorMissingChoices: (groups: string) =>
       `Gaarii keessatti dabaluu keessan dura maaloo “${groups}” keessaa filadhaa.`,
@@ -144,6 +147,7 @@ export const om: Dictionary = {
       } haala addaatiin cufameera. Rakkoo uumameef dhiifama gaafanna; yeroo deebinee banamnu isin simachuuf hawwiin eegaa jirra.`,
     reopening: "Deebi'ee banamuu",
     nextOpening: (day: string, time: string) => `${day} sa'aatii ${time}`,
+    opensShort: (when: string) => `Kan banamu: ${when}`,
     today: "har'a",
     tomorrow: "boru",
     hoursTitle: "Sa'aatii hojii:",
@@ -199,6 +203,8 @@ export const om: Dictionary = {
       `Dameen ${branch} dhiyeessii hin qabu. Maaloo gosa ajajaa biraa filadhaa.`,
     branchUnavailable: (branch: string) =>
       `Dameen ${branch} amma hin argamu. Gaarii keessan haqaatii damee biraa filadhaa.`,
+    branchClosed: (branch: string) =>
+      `Dameen ${branch} yeroo ammaa cufaadha: ajajni ergamuu hin danda'u. Yeroo banamu irra deebi'aa yaalaa, yookaan damee banaa filachuuf gaarii keessan duwwaa godhaa.`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `Oomishaaleen kunneen damee ${branch} keessatti hin argaman: ${products}. Itti fufuuf gaarii keessan keessaa haqaa.`,
     selectZone: "-- Naannoo dhiyeessii keessanii filadhaa --",

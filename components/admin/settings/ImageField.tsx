@@ -9,13 +9,15 @@ interface ImageFieldProps {
   label: string;
   hint: string;
   value: string | null;
+  /** Image affichée par le site tant qu'aucune n'est choisie (aperçu). */
+  defaultPreview?: string;
   folder: MediaFolder;
   disabled?: boolean;
   onChange: (url: string | null) => void;
 }
 
 /** Champ image : aperçu + « Choisir depuis la bibliothèque » + « Supprimer l'image ». */
-export function ImageField({ label, hint, value, folder, disabled, onChange }: ImageFieldProps) {
+export function ImageField({ label, hint, value, defaultPreview, folder, disabled, onChange }: ImageFieldProps) {
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
 
   return (
@@ -24,9 +26,9 @@ export function ImageField({ label, hint, value, folder, disabled, onChange }: I
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 p-4 sm:p-6 rounded-2xl border border-border bg-surface">
         <div className="w-32 h-32 mx-auto sm:mx-0 shrink-0 rounded-xl border-2 border-dashed border-sky-200 dark:border-sky-900 flex items-center justify-center overflow-hidden bg-background">
-          {value ? (
+          {value || defaultPreview ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={value} alt={label} className="w-full h-full object-contain p-2" />
+            <img src={value ?? defaultPreview} alt={label} className="w-full h-full object-contain p-2" />
           ) : (
             <ImageIcon className="w-8 h-8 text-muted" aria-hidden="true" />
           )}
@@ -50,7 +52,7 @@ export function ImageField({ label, hint, value, folder, disabled, onChange }: I
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-700 hover:to-red-600 text-white text-sm font-bold shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <X className="w-4 h-4" />
-              <span>Supprimer l&apos;image</span>
+              <span>{defaultPreview ? "Remettre l'image d'origine" : "Supprimer l'image"}</span>
             </button>
           )}
         </div>

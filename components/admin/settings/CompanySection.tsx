@@ -17,7 +17,6 @@ import { getPhoneCountry } from "@/lib/phoneCountries";
 import { examplePhone, validatePhone } from "@/lib/phoneValidation";
 import { TIMEZONE_OPTIONS, timezoneLabel } from "@/lib/timezones";
 import {
-  DaySchedule,
   formatLocalDate,
   getRestaurantStatus,
   isValidDate,
@@ -26,6 +25,9 @@ import {
 import { generateUUID } from "@/lib/uuid";
 import type { SettingsSectionProps } from "./settingsSections";
 import { BranchServicesPanel } from "./BranchServicesPanel";
+import { BranchHoursDraft, BranchHoursPanel } from "./BranchHoursPanel";
+import { WeeklyHoursEditor } from "./WeeklyHoursEditor";
+import { useDelivery } from "@/lib/context/DeliveryContext";
 import { OrderAlertsPanel } from "./OrderAlertsPanel";
 
 const inputClass =
@@ -33,7 +35,6 @@ const inputClass =
 const labelClass = "block text-sm font-bold text-foreground mb-1.5";
 const checkboxClass = "w-4 h-4 rounded accent-emerald-700 cursor-pointer disabled:cursor-not-allowed";
 
-const DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const MAX_ADDRESSES = 10;
 const MAX_PHONES = 10;
 
@@ -111,13 +112,28 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(pickCompany(settings)));
   const [isSaving, setIsSaving] = useState(false);
   const [phoneErrors, setPhoneErrors] = useState<Record<string, string>>({});
-  const isDirty = signature(draft) !== signature(baseline);
+  const companyDirty = signature(draft) !== signature(baseline);
+
+  // V5.15 : horaires par branche. Brouillons (null / absent = aucune modification), enregistrés avec le
+  // même bouton ; seules les branches réellement modifiées sont envoyées.
+  const { branches, activeBranches, branchHoursEnabled, saveBranchHours } = useDelivery();
+  const [branchModeDraft, setBranchModeDraft] = useState<boolean | null>(null);
+  const [branchHoursDraft, setBranchHoursDraft] = useState<BranchHoursDraft>({});
+  const branchMode = branchModeDraft ?? branchHoursEnabled;
+  const branchHours: BranchHoursDraft = Object.fromEntries(
+    branches.map((b) => [b.id, b.id in branchHoursDraft ? branchHoursDraft[b.id] : b.openingHours])
+  );
+  const changedBranchHours = branches.filter(
+    (b) => JSON.stringify(branchHours[b.id]) !== JSON.stringify(b.openingHours)
+  );
+  const branchHoursDirty = branchMode !== branchHoursEnabled || changedBranchHours.length > 0;
+  const isDirty = companyDirty || branchHoursDirty;
 
   // Mise à jour reçue de la base (temps réel) : appliquée si aucune modification n'est en cours
   const current = pickCompany(settings);
   if (signature(current) !== signature(baseline)) {
     setBaseline(current);
-    if (!isDirty) setDraft(toDraft(current));
+    if (!companyDirty) setDraft(toDraft(current));
   }
 
   const disabled = !canEdit || isSaving;
@@ -150,15 +166,15 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
   const removePhone = (id: string) => update({ phones: draft.phones.filter((p) => p.id !== id) });
   const addPhone = () => update({ phones: [...draft.phones, { id: generateUUID(), label: "", number: "" }] });
 
-  // ---------- Horaires ----------
-  const updateDay = (index: number, patch: Partial<DaySchedule>) =>
-    update({ openingHours: draft.openingHours.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
-
   // Aperçu de l'état qu'aura le site avec ces réglages (à l'instant présent)
   const previewStatus =
     minute === null
       ? null
-      : getRestaurantStatus(draft, new Date(minute * 60_000));
+      : getRestaurantStatus(
+          draft,
+          new Date(minute * 60_000),
+          branchMode ? activeBranches.map((b) => branchHours[b.id]) : null
+        );
 
   const handleSave = async () => {
     // 1. Adresses : lignes vides ignorées
@@ -211,6 +227,10 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
       onNotify("Chaque horaire doit être au format HH:MM.", "error");
       return;
     }
+    if (branchMode && branchHoursDirty && activeBranches.length > 0 && activeBranches.every((b) => !branchHours[b.id])) {
+      onNotify("Horaires par branche : configurez au moins une branche, sinon toutes seraient fermées.", "error");
+      return;
+    }
 
     const cleaned: SiteSettings = {
       ...settings,
@@ -224,17 +244,33 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
     };
 
     setIsSaving(true);
-    const result = await saveCompany(cleaned);
-    setIsSaving(false);
-    if (result.ok) {
+    if (companyDirty) {
+      const result = await saveCompany(cleaned);
+      if (!result.ok) {
+        setIsSaving(false);
+        onNotify(result.error || "L'enregistrement a échoué.", "error");
+        return;
+      }
       const saved = pickCompany(result.saved ?? cleaned);
       setBaseline(saved);
       setDraft(toDraft(saved));
       setPhoneErrors({});
-      onNotify("Paramètres de l'entreprise enregistrés : le site est à jour.");
-    } else {
-      onNotify(result.error || "L'enregistrement a échoué.", "error");
     }
+    if (branchHoursDirty) {
+      const result = await saveBranchHours(
+        branchMode,
+        changedBranchHours.map((b) => ({ branchId: b.id, hours: branchHours[b.id] }))
+      );
+      if (!result.ok) {
+        setIsSaving(false);
+        onNotify(result.error || "L'enregistrement des horaires par branche a échoué.", "error");
+        return;
+      }
+      setBranchModeDraft(null);
+      setBranchHoursDraft({});
+    }
+    setIsSaving(false);
+    onNotify("Paramètres de l'entreprise enregistrés : le site est à jour.");
   };
 
   return (
@@ -459,7 +495,20 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
       {/* ==================== HORAIRES D'OUVERTURE ==================== */}
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <SectionTitle icon={Clock}>Horaires d&apos;Ouverture</SectionTitle>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <SectionTitle icon={Clock}>Horaires d&apos;Ouverture</SectionTitle>
+            {/* V5.15 : horaires indépendants par branche */}
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={branchMode}
+                disabled={disabled}
+                onChange={(e) => setBranchModeDraft(e.target.checked)}
+              />
+              Horaires par branche
+            </label>
+          </div>
           <label className="inline-flex items-center gap-2 text-sm text-foreground cursor-pointer">
             <input
               type="checkbox"
@@ -474,44 +523,11 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
 
         {draft.hoursEnabled ? (
           <>
-            <div className="space-y-3">
-              {draft.openingHours.map((d, i) => (
-                <div key={DAYS[i]} className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-11">
-                  <span className="w-24 text-sm text-foreground">{DAYS[i]}</span>
-                  <label className="inline-flex items-center gap-2 text-sm text-foreground cursor-pointer w-24">
-                    <input
-                      type="checkbox"
-                      className={checkboxClass}
-                      checked={d.closed}
-                      disabled={disabled}
-                      onChange={(e) => updateDay(i, { closed: e.target.checked })}
-                    />
-                    Fermé
-                  </label>
-                  {!d.closed && (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="time"
-                        aria-label={`${DAYS[i]} : ouverture`}
-                        className={`${inputClass} w-32`}
-                        value={d.open}
-                        disabled={disabled}
-                        onChange={(e) => e.target.value && updateDay(i, { open: e.target.value })}
-                      />
-                      <span className="text-sm text-muted">à</span>
-                      <input
-                        type="time"
-                        aria-label={`${DAYS[i]} : fermeture`}
-                        className={`${inputClass} w-32`}
-                        value={d.close}
-                        disabled={disabled}
-                        onChange={(e) => e.target.value && updateDay(i, { close: e.target.value })}
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+            <WeeklyHoursEditor
+              hours={draft.openingHours}
+              disabled={disabled}
+              onChange={(openingHours) => update({ openingHours })}
+            />
             <p className="text-xs text-muted">
               « 00:00 » en fermeture = minuit. Une heure de fermeture plus tôt que l&apos;ouverture (ex. 18:00 à 02:00)
               prolonge l&apos;ouverture après minuit ; une ouverture égale à la fermeture = ouvert 24 h/24. En dehors de
@@ -525,6 +541,18 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
           </p>
         )}
 
+        {branchMode && (
+          <BranchHoursPanel
+            branches={branches}
+            draft={branchHours}
+            generalHours={draft.openingHours}
+            timezone={draft.timezone}
+            now={minute === null ? null : new Date(minute * 60_000)}
+            disabled={disabled}
+            onChange={(branchId, hours) => setBranchHoursDraft((prev) => ({ ...prev, [branchId]: hours }))}
+          />
+        )}
+
         {previewStatus && (
           <p
             className={`text-xs font-semibold ${
@@ -536,7 +564,9 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
               ? "OUVERT aux commandes."
               : previewStatus.reason === "exceptional"
                 ? "FERMÉ (fermeture exceptionnelle)."
-                : "FERMÉ (hors horaires d'ouverture)."}
+                : branchMode
+                  ? "FERMÉ (aucune branche ouverte)."
+                  : "FERMÉ (hors horaires d'ouverture)."}
           </p>
         )}
       </section>

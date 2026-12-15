@@ -1,3 +1,5 @@
+import type { Translations } from "@/lib/translations";
+
 export type Category = {
   id: string;
   name: string;
@@ -11,6 +13,8 @@ export type Product = {
   name: string;
   slug: string;
   description: string;
+  /** Traductions de la description (langue absente = description d'origine) (V5.15). */
+  description_translations?: Translations | null;
   /** Prix principal. null = aucun prix renseigné (rien n'est affiché) ; 0 = vrai prix de 0 (V5.13). */
   price: number | null;
   promotion_price?: number | null;

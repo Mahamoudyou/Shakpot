@@ -11,6 +11,7 @@ import {
   Lock,
   Moon,
   Palette,
+  PencilRuler,
   RotateCcw,
   Sparkles,
   Store,
@@ -29,6 +30,7 @@ import {
   readableTextColor,
 } from "@/lib/siteSettings";
 import type { SettingsSectionProps } from "./settingsSections";
+import { ModernThemeEditor } from "./ModernThemeEditor";
 
 type Appearance = Pick<SiteSettings, "displayMode" | "headerStyle" | "layoutTheme" | "primaryColor" | "secondaryColor">;
 
@@ -283,6 +285,8 @@ export function AppearanceSection({ canEdit, onNotify }: SettingsSectionProps) {
   const [baseline, setBaseline] = useState<Appearance>(() => pickAppearance(settings));
   const [draft, setDraft] = useState<Appearance>(() => pickAppearance(settings));
   const [isSaving, setIsSaving] = useState(false);
+  // V5.15 : gestionnaire du premier thème (page d'accueil), ouvert à la place des réglages
+  const [isCustomizing, setIsCustomizing] = useState(false);
   const isDirty = !sameAppearance(draft, baseline);
 
   // Mise à jour reçue de la base (temps réel) : appliquée si aucune modification n'est en cours
@@ -317,6 +321,10 @@ export function AppearanceSection({ canEdit, onNotify }: SettingsSectionProps) {
 
   const onPrimary = readableTextColor(draft.primaryColor);
   const onSecondary = readableTextColor(draft.secondaryColor);
+
+  if (isCustomizing) {
+    return <ModernThemeEditor canEdit={canEdit} onNotify={onNotify} onClose={() => setIsCustomizing(false)} />;
+  }
 
   return (
     <div className="space-y-10">
@@ -390,17 +398,28 @@ export function AppearanceSection({ canEdit, onNotify }: SettingsSectionProps) {
         <SectionTitle icon={LayoutGrid}>Thème par défaut</SectionTitle>
         <div role="radiogroup" aria-label="Thème par défaut" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {THEME_OPTIONS.map((option) => (
-            <OptionCard
-              key={option.value}
-              selected={draft.layoutTheme === option.value}
-              disabled={disabled}
-              onSelect={() => update({ layoutTheme: option.value })}
-              className="p-3"
-            >
-              <ThemePreview theme={option.value} primary={draft.primaryColor} secondary={draft.secondaryColor} />
-              <span className="block font-bold text-foreground mt-3">{option.title}</span>
-              <span className="block text-sm text-muted">{option.description}</span>
-            </OptionCard>
+            <div key={option.value} className="flex flex-col gap-2">
+              <OptionCard
+                selected={draft.layoutTheme === option.value}
+                disabled={disabled}
+                onSelect={() => update({ layoutTheme: option.value })}
+                className="p-3"
+              >
+                <ThemePreview theme={option.value} primary={draft.primaryColor} secondary={draft.secondaryColor} />
+                <span className="block font-bold text-foreground mt-3">{option.title}</span>
+                <span className="block text-sm text-muted">{option.description}</span>
+              </OptionCard>
+              {/* Premier thème : contenu de la page d'accueil entièrement modifiable */}
+              {option.value === "modern" && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomizing(true)}
+                  className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-11 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-bold shadow-sm transition-colors"
+                >
+                  <PencilRuler className="w-4 h-4" /> Personnaliser la page d&apos;accueil
+                </button>
+              )}
+            </div>
           ))}
         </div>
       </section>

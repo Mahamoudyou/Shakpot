@@ -79,6 +79,9 @@ export const am: Dictionary = {
     errorInvalidBranch: "እባክዎ ትክክለኛ ቅርንጫፍ ይምረጡ።",
     notAvailableInBranch: (branch: string) => `ይህ ምርት በ${branch} ቅርንጫፍ አይገኝም።`,
     notAvailableAnywhere: "ይህ ምርት በአሁኑ ጊዜ በየትኛውም ክፍት ቅርንጫፍ አይገኝም።",
+    branchClosed: (branch: string) => `የ${branch} ቅርንጫፍ በአሁኑ ጊዜ ዝግ ነው።`,
+    branchClosedShort: "ዝግ ነው",
+    allBranchesClosed: "ይህን ምርት የሚያቀርቡ ሁሉም ቅርንጫፎች በአሁኑ ጊዜ ዝግ ናቸው።",
     availableOnlyIn: "ከታች ባሉት ቅርንጫፎች ብቻ ይገኛል።",
     errorMissingChoices: (groups: string) => `ወደ ጋሪ ከማከልዎ በፊት ለ«${groups}» ምርጫዎን ያድርጉ።`,
     errorAddFailed: "ይህን ምርት ማከል አልተቻለም፤ ሁሉም ዕቃዎች ከአንድ ቅርንጫፍ መሆን አለባቸው።",
@@ -142,6 +145,7 @@ export const am: Dictionary = {
       } በልዩ ሁኔታ ዝግ ነው። ስለተፈጠረው ችግር ይቅርታ እንጠይቃለን፤ ስንከፈት ዳግም ልንቀበልዎ በጉጉት እንጠብቃለን።`,
     reopening: "እንደገና የምንከፈትበት",
     nextOpening: (day: string, time: string) => `${day} በ${time}`,
+    opensShort: (when: string) => `የሚከፈተው፦ ${when}`,
     today: "ዛሬ",
     tomorrow: "ነገ",
     hoursTitle: "የሥራ ሰዓት፦",
@@ -197,6 +201,8 @@ export const am: Dictionary = {
       `ለ${branch} ቅርንጫፍ ማድረስ አይገኝም። እባክዎ ሌላ የትዕዛዝ ዓይነት ይምረጡ።`,
     branchUnavailable: (branch: string) =>
       `${branch} ቅርንጫፍ ከአሁን በኋላ አይገኝም። ጋሪዎን አጽድተው ሌላ ቅርንጫፍ ይምረጡ።`,
+    branchClosed: (branch: string) =>
+      `የ${branch} ቅርንጫፍ በአሁኑ ጊዜ ዝግ ነው፦ ትዕዛዙን መላክ አይቻልም። ሲከፈት እንደገና ይሞክሩ፣ ወይም ክፍት ቅርንጫፍ ለመምረጥ ጋሪዎን ባዶ ያድርጉ።`,
     itemsUnavailableInBranch: (products: string, branch: string) =>
       `እነዚህ ምርቶች በ${branch} ቅርንጫፍ አይገኙም፦ ${products}። ለመቀጠል ከጋሪዎ ያስወግዷቸው።`,
     selectZone: "-- የማድረሻ አካባቢዎን ይምረጡ --",

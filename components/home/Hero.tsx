@@ -4,10 +4,14 @@ import Image from "next/image";
 import { Flame, Clock, Star, Sparkles, ShoppingBag, ShieldCheck } from "lucide-react";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { useHomeContent } from "@/lib/useHomeContent";
+import { DEFAULT_HERO_IMAGE } from "@/lib/homeContent";
+import { isExternalLink } from "@/lib/homeDelivery";
 
 export function Hero() {
   const { settings } = useSiteSettings();
-  const { t, price } = useI18n();
+  const { t } = useI18n();
+  const { text, buttons, heroImageUrl } = useHomeContent();
 
   const handleScrollToMenu = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
@@ -76,6 +80,26 @@ export function Hero() {
     );
   }
 
+  // Premier thème « Modern » : contenu modifiable dans Paramètres → Apparence → Personnaliser.
+  // Un texte vidé par le restaurant n'est pas affiché (ni son cadre s'il ne contient plus rien).
+  const tagline = text("hero_tagline");
+  const title = text("hero_title");
+  const titleHighlight = text("hero_title_highlight");
+  const description = text("hero_description");
+  const infos = [
+    { icon: <Clock className="w-4 h-4 text-primary-600 flex-shrink-0" />, label: text("hero_info1_label"), value: text("hero_info1_value") },
+    { icon: <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />, label: text("hero_info2_label"), value: text("hero_info2_value") },
+    { icon: <Sparkles className="w-4 h-4 text-accent-500 flex-shrink-0" />, label: text("hero_info3_label"), value: text("hero_info3_value") },
+  ].filter((info) => info.label || info.value);
+  const badge1 = { label: text("hero_badge1_label"), title: text("hero_badge1_title"), text: text("hero_badge1_text") };
+  const badge2 = {
+    rating: text("hero_badge2_rating"),
+    reviews: text("hero_badge2_reviews"),
+    title: text("hero_badge2_title"),
+    text: text("hero_badge2_text"),
+  };
+  const badge3 = text("hero_badge3_text");
+
   return (
     <section data-layout-theme="modern" className="relative isolate overflow-hidden bg-gradient-to-b from-background via-surface/40 to-background pt-8 md:pt-16 lg:pt-20 pb-16 lg:pb-24">
       {/* Image de couverture (Paramètres → Général), voilée pour garder le texte lisible */}
@@ -97,49 +121,67 @@ export function Hero() {
           <div className="lg:col-span-6 text-center lg:text-left z-10">
             
             {/* Tag d'accroche */}
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary-50 dark:bg-primary-950/50 border border-primary-200 dark:border-primary-800/60 mb-6 shadow-sm">
+            {tagline && (
+            <div className="inline-flex max-w-full items-center gap-2 px-4 py-2 rounded-full bg-primary-50 dark:bg-primary-950/50 border border-primary-200 dark:border-primary-800/60 mb-6 shadow-sm">
               <span className="flex h-2 w-2 rounded-full bg-primary-600 animate-ping" />
               <Flame className="w-4 h-4 text-primary-600" />
               <span className="text-xs md:text-sm font-semibold text-primary-700 dark:text-primary-300 tracking-wide uppercase">
-                {t.hero.tagline}
+                {tagline}
               </span>
             </div>
+            )}
 
             {/* Titre Principal */}
-            <h1 className="text-4xl sm:text-5xl md:text-6xl xl:text-7xl font-black tracking-tight text-foreground leading-[1.08] mb-8">
-              {t.hero.titleStart} <br className="hidden sm:inline" />
+            {(title || titleHighlight) && (
+            <h1 className={`text-4xl sm:text-5xl md:text-6xl xl:text-7xl font-black tracking-tight text-foreground leading-[1.08] break-words ${description ? "mb-5" : "mb-8"}`}>
+              {title} {title && titleHighlight && <br className="hidden sm:inline" />}
+              {titleHighlight && (
               <span className="bg-gradient-to-r from-primary-600 via-primary-500 to-accent-500 bg-clip-text text-transparent">
-                {t.hero.titleHighlight}
+                {titleHighlight}
               </span>
+              )}
             </h1>
+            )}
 
-            {/* Bouton d'action principal avec scroll direct garanti */}
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 mb-10">
-              <a 
-                href="#menu" 
-                onClick={handleScrollToMenu}
-                className="group relative inline-flex items-center justify-center px-9 py-4 text-base md:text-lg font-bold text-on-primary bg-primary-600 rounded-full overflow-hidden shadow-xl shadow-primary-600/30 hover:shadow-primary-600/50 hover:bg-primary-700 transition-all duration-300 w-full sm:w-auto transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
-              >
-                <ShoppingBag className="w-5 h-5 mr-2.5 transition-transform group-hover:scale-110" />
-                <span>{t.hero.orderNow}</span>
-              </a>
+            {description && (
+              <p className="text-base md:text-lg text-muted leading-relaxed max-w-xl mx-auto lg:mx-0 mb-8 whitespace-pre-line break-words">
+                {description}
+              </p>
+            )}
+
+            {/* Boutons : le premier est le bouton principal ; « #menu » garde le défilement direct garanti */}
+            {buttons.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-center justify-center lg:justify-start gap-4 mb-10">
+              {buttons.map((button, i) => (
+                <a
+                  key={button.id}
+                  href={button.url}
+                  onClick={button.url === "#menu" ? handleScrollToMenu : undefined}
+                  {...(isExternalLink(button.url) ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                  className={`group relative inline-flex items-center justify-center px-9 py-4 text-base md:text-lg font-bold rounded-full overflow-hidden transition-all duration-300 w-full sm:w-auto transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
+                    i === 0
+                      ? "text-on-primary bg-primary-600 shadow-xl shadow-primary-600/30 hover:shadow-primary-600/50 hover:bg-primary-700"
+                      : "text-primary-700 dark:text-primary-300 bg-surface border-2 border-primary-600/40 hover:border-primary-600 shadow-md"
+                  }`}
+                >
+                  {i === 0 && <ShoppingBag className="w-5 h-5 mr-2.5 shrink-0 transition-transform group-hover:scale-110" />}
+                  <span>{button.label}</span>
+                </a>
+              ))}
             </div>
+            )}
 
             {/* Reassurance & Avantages */}
+            {infos.length > 0 && (
             <div className="pt-6 border-t border-border/80 flex flex-wrap items-center justify-center lg:justify-start gap-6 text-xs sm:text-sm text-muted">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-primary-600 flex-shrink-0" />
-                <span>{t.hero.deliveryIn} <strong className="text-foreground">~30 min</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>{t.hero.halalMeat} <strong className="text-foreground">100% Halal</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-accent-500 flex-shrink-0" />
-                <span>{t.hero.payment} <strong className="text-foreground">D-Money & Cash</strong></span>
-              </div>
+              {infos.map((info, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  {info.icon}
+                  <span>{info.label} {info.value && <strong className="text-foreground">{info.value}</strong>}</span>
+                </div>
+              ))}
             </div>
+            )}
 
           </div>
 
@@ -155,49 +197,58 @@ export function Hero() {
               {/* Image principale du Burger avec animation de lévitation */}
               <div className="relative w-[115%] h-[115%] animate-float flex items-center justify-center drop-shadow-2xl">
                 <Image
-                  src="/images/hero-burger.jpg"
-                  alt={t.hero.burgerAlt(settings.name)}
+                  src={heroImageUrl ?? DEFAULT_HERO_IMAGE}
+                  alt={heroImageUrl ? settings.name : t.hero.burgerAlt(settings.name)}
                   width={600}
                   height={600}
                   priority
-                  className="object-contain filter drop-shadow-[0_25px_35px_rgba(0,0,0,0.35)] dark:drop-shadow-[0_25px_35px_var(--brand-glow)] select-none pointer-events-none rounded-3xl"
+                  unoptimized={heroImageUrl !== null}
+                  className={`${heroImageUrl ? "max-w-full max-h-full w-auto h-auto " : ""}object-contain filter drop-shadow-[0_25px_35px_rgba(0,0,0,0.35)] dark:drop-shadow-[0_25px_35px_var(--brand-glow)] select-none pointer-events-none rounded-3xl`}
                 />
               </div>
 
             </div>
 
             {/* Badge Flottant 1 : Livraison Express (Haut Gauche) */}
+            {(badge1.label || badge1.title || badge1.text) && (
             <div className="absolute -top-2 -left-2 sm:top-4 sm:left-2 md:top-8 md:-left-4 bg-surface/90 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl shadow-xl border border-border/80 flex items-center gap-3.5 animate-float z-20 hover:scale-105 transition-transform duration-300">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center text-on-primary shadow-md shadow-primary-500/30">
                 <Clock className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold text-primary-600 uppercase tracking-wider">{t.hero.express}</p>
-                <p className="text-sm font-bold text-foreground">{t.hero.fastDelivery}</p>
-                <p className="text-xs text-muted">{t.hero.allDjibouti}</p>
+                {badge1.label && <p className="text-xs font-semibold text-primary-600 uppercase tracking-wider">{badge1.label}</p>}
+                {badge1.title && <p className="text-sm font-bold text-foreground">{badge1.title}</p>}
+                {badge1.text && <p className="text-xs text-muted">{badge1.text}</p>}
               </div>
             </div>
+            )}
 
             {/* Badge Flottant 2 : Note & Qualité (Bas Droite) */}
+            {(badge2.rating || badge2.reviews || badge2.title || badge2.text) && (
             <div className="absolute -bottom-4 -right-2 sm:bottom-2 sm:right-2 md:bottom-6 md:-right-4 bg-surface/90 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl shadow-xl border border-border/80 flex items-center gap-3.5 animate-float-slow z-20 hover:scale-105 transition-transform duration-300">
               <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
                 <Star className="w-5 h-5 fill-amber-500" />
               </div>
               <div>
+                {(badge2.rating || badge2.reviews) && (
                 <div className="flex items-center gap-1">
-                  <span className="text-sm font-bold text-foreground">4.9 / 5</span>
-                  <span className="text-xs text-muted">{t.hero.reviews}</span>
+                  {badge2.rating && <span className="text-sm font-bold text-foreground">{badge2.rating}</span>}
+                  {badge2.reviews && <span className="text-xs text-muted">{badge2.reviews}</span>}
                 </div>
-                <p className="text-xs font-semibold text-primary-600">Double Smash Royal</p>
-                <p className="text-xs text-muted">{t.hero.fromPrice(price(1200))}</p>
+                )}
+                {badge2.title && <p className="text-xs font-semibold text-primary-600">{badge2.title}</p>}
+                {badge2.text && <p className="text-xs text-muted">{badge2.text}</p>}
               </div>
             </div>
+            )}
 
             {/* Badge Flottant 3 : Fraîcheur Garantie (Bas Gauche) */}
+            {badge3 && (
             <div className="hidden sm:flex absolute bottom-2 left-6 bg-surface/85 backdrop-blur-md px-3.5 py-2 rounded-full shadow-lg border border-border/60 items-center gap-2 animate-float text-xs font-medium text-foreground z-20">
               <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <span>{t.hero.brioche}</span>
+              <span>{badge3}</span>
             </div>
+            )}
 
           </div>
 

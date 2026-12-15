@@ -1,7 +1,8 @@
 // ==============================================================================
 // HORAIRES D'OUVERTURE, FERMETURE EXCEPTIONNELLE ET FUSEAU HORAIRE (Paramètres → Entreprise)
 // Logique pure (sans navigateur) partagée par le site, l'administration et les tests.
-// La même règle est appliquée côté serveur par public.restaurant_closed_reason (supabase.sql).
+// La même règle est appliquée côté serveur par public.schedule_is_open, public.restaurant_closed_reason
+// et public.branch_is_open (supabase.sql).
 // ==============================================================================
 
 import { dateLocaleFor } from "@/lib/currency";
@@ -30,14 +31,23 @@ export interface ScheduleSettings extends ClosureSettings {
   openingHours: WeeklySchedule;
 }
 
+/** Prochaine ouverture : jour (0 = lundi), heure « HH:MM » et nombre de jours à attendre. */
+export interface NextOpening {
+  day: number;
+  time: string;
+  inDays: number;
+}
+
+/** État d'une branche qui a ses propres horaires (next null = horaires non configurés ou toujours fermée). */
+export type BranchOpening = { open: true } | { open: false; next: NextOpening | null };
+
 export type RestaurantStatus =
   | { open: true }
   | { open: false; reason: "exceptional"; start: string; end: string; closureReason: string }
   | {
       open: false;
       reason: "dayClosed" | "outsideHours";
-      /** Prochaine ouverture : jour (0 = lundi), heure « HH:MM » et nombre de jours à attendre. */
-      next: { day: number; time: string; inDays: number } | null;
+      next: NextOpening | null;
     };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -76,6 +86,24 @@ export function parseOpeningHours(raw: unknown): WeeklySchedule {
       close: typeof d.close === "string" && isValidTime(d.close) ? d.close : fallback.close,
     };
   });
+}
+
+/**
+ * Horaires propres à une branche (V5.15). null = non configurés (ou illisibles) : la branche est alors
+ * considérée comme FERMÉE quand l'option « horaires par branche » est active, jamais ouverte par défaut.
+ */
+export function parseBranchHours(raw: unknown): WeeklySchedule | null {
+  if (!Array.isArray(raw) || raw.length !== 7) return null;
+  const valid = raw.every(
+    (d) =>
+      !!d &&
+      typeof d === "object" &&
+      typeof (d as DaySchedule).open === "string" &&
+      isValidTime((d as DaySchedule).open) &&
+      typeof (d as DaySchedule).close === "string" &&
+      isValidTime((d as DaySchedule).close)
+  );
+  return valid ? parseOpeningHours(raw) : null;
 }
 
 /** Date, jour de la semaine (0 = lundi) et minute courante dans le fuseau du restaurant. */
@@ -128,7 +156,7 @@ export function nextOpening(
   schedule: WeeklySchedule,
   weekday: number,
   minutes: number
-): { day: number; time: string; inDays: number } | null {
+): NextOpening | null {
   for (let k = 0; k <= 7; k++) {
     const day = (weekday + k) % 7;
     const s = schedule[day];
@@ -150,8 +178,24 @@ export function isInClosure(settings: ClosureSettings, localDate: string): boole
   );
 }
 
-/** État du restaurant à l'instant `date`, selon son fuseau horaire. */
-export function getRestaurantStatus(settings: ScheduleSettings, date: Date = new Date()): RestaurantStatus {
+/** État d'une branche selon ses propres horaires (fermeture exceptionnelle non comprise). */
+export function getBranchOpening(schedule: WeeklySchedule | null, timezone: string, date: Date = new Date()): BranchOpening {
+  if (!schedule) return { open: false, next: null };
+  const now = zonedNow(date, timezone);
+  if (isOpenAt(schedule, now.weekday, now.minutes)) return { open: true };
+  return { open: false, next: nextOpening(schedule, now.weekday, now.minutes) };
+}
+
+/**
+ * État du restaurant à l'instant `date`, selon son fuseau horaire.
+ * branchSchedules : horaires des branches actives quand l'option « horaires par branche » est active
+ * (null = option désactivée, horaires généraux). Une seule branche ouverte suffit pour être ouvert.
+ */
+export function getRestaurantStatus(
+  settings: ScheduleSettings,
+  date: Date = new Date(),
+  branchSchedules: (WeeklySchedule | null)[] | null = null
+): RestaurantStatus {
   const now = zonedNow(date, settings.timezone);
   if (isInClosure(settings, now.date)) {
     return {
@@ -161,6 +205,17 @@ export function getRestaurantStatus(settings: ScheduleSettings, date: Date = new
       end: settings.closureEnd,
       closureReason: settings.closureReason,
     };
+  }
+  if (branchSchedules && branchSchedules.length > 0) {
+    const openings = branchSchedules.map((s) => getBranchOpening(s, settings.timezone, date));
+    if (openings.some((o) => o.open)) return { open: true };
+    // Première réouverture parmi toutes les branches
+    const next = openings
+      .map((o) => (o.open ? null : o.next))
+      .filter((n): n is NextOpening => n !== null)
+      .sort((a, b) => a.inDays - b.inDays || a.time.localeCompare(b.time))[0];
+    const closedToday = branchSchedules.every((s) => !s || s[now.weekday].closed);
+    return { open: false, reason: closedToday ? "dayClosed" : "outsideHours", next: next ?? null };
   }
   if (!settings.hoursEnabled) return { open: true };
   if (isOpenAt(settings.openingHours, now.weekday, now.minutes)) return { open: true };

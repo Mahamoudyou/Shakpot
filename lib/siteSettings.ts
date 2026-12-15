@@ -20,6 +20,8 @@ import {
   shortHash,
 } from "@/lib/seo";
 import { HomeDelivery, parseHomeDelivery } from "@/lib/homeDelivery";
+import { EMPTY_HOME_CONTENT, HomeContent, parseHomeContent } from "@/lib/homeContent";
+import { Translations, parseTranslations, translationsToPayload } from "@/lib/translations";
 
 export type RestaurantRow = Database["public"]["Tables"]["restaurants"]["Row"];
 
@@ -42,6 +44,8 @@ export interface SocialLink {
 export interface SiteSettings {
   name: string;
   description: string;
+  /** Traductions de la description (langue absente = description d'origine). */
+  descriptionTranslations: Translations;
   email: string;
   logoUrl: string | null;
   coverUrl: string | null;
@@ -97,7 +101,10 @@ export interface SiteSettings {
   twitterCard: TwitterCard;
   /** Code de vérification Google Search Console (vide si non renseigné). */
   googleSiteVerification: string;
-  // --- Livraison (Paramètres → Livraison) : bloc « Livraison » de la page d'accueil ---
+  // --- Premier thème (Paramètres → Apparence → Personnaliser) ---
+  /** Hero, menu, en-tête et pied de page (vide = contenu d'origine). */
+  homeContent: HomeContent;
+  /** Bloc « Livraison » de la page d'accueil. */
   /** null = jamais configuré (textes d'origine + téléphone principal). */
   homeDelivery: HomeDelivery | null;
 }
@@ -221,6 +228,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   name: RESTAURANT_INFO.name,
   description:
     "Découvrez NAAN STOP, votre fast-food à Djibouti. Commandez en ligne vos plats préférés et faites-vous livrer rapidement.",
+  descriptionTranslations: {},
   email: RESTAURANT_INFO.email,
   logoUrl: null,
   coverUrl: null,
@@ -262,12 +270,13 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   twitterHandle: "",
   twitterCard: DEFAULT_TWITTER_CARD,
   googleSiteVerification: "",
+  homeContent: EMPTY_HOME_CONTENT,
   homeDelivery: null,
 };
 
 /** Colonnes lues pour les paramètres (lecture publique autorisée par la RLS). */
 export const SITE_SETTINGS_COLUMNS =
-  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification, home_delivery, language_scopes";
+  "name, description, email, logo_url, cover_url, currency, language, phone, phone_country, order_limit_max, order_limit_period_hours, social_links, display_mode, header_style, layout_theme, primary_color, secondary_color, company_addresses, company_phones, closure_enabled, closure_start, closure_end, closure_reason, timezone, opening_hours_enabled, opening_hours, service_delivery, service_dine_in, service_takeaway, seo_title, seo_description, seo_keywords, favicon_url, og_image_url, twitter_handle, twitter_card, google_site_verification, home_delivery, language_scopes, description_translations, home_content";
 
 function parseSocialLinks(raw: Json | null | undefined): SocialLink[] | null {
   if (!Array.isArray(raw)) return null;
@@ -294,6 +303,7 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
   return {
     name: row.name?.trim() || d.name,
     description: row.description ?? d.description,
+    descriptionTranslations: parseTranslations(row.description_translations),
     email: row.email ?? d.email,
     logoUrl: row.logo_url || null,
     coverUrl: row.cover_url || null,
@@ -332,6 +342,7 @@ export function settingsFromRow(row: Partial<RestaurantRow> | null | undefined):
     twitterHandle: row.twitter_handle ?? "",
     twitterCard: isTwitterCard(row.twitter_card) ? row.twitter_card : DEFAULT_TWITTER_CARD,
     googleSiteVerification: row.google_site_verification ?? "",
+    homeContent: parseHomeContent(row.home_content),
     homeDelivery: parseHomeDelivery(row.home_delivery),
   };
 }
@@ -427,6 +438,7 @@ export function settingsToPayload(s: SiteSettings): Json {
   return {
     name: s.name,
     description: s.description,
+    description_translations: translationsToPayload(s.descriptionTranslations),
     email: s.email,
     logo_url: s.logoUrl,
     cover_url: s.coverUrl,

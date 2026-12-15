@@ -9,6 +9,8 @@ export interface DeliveryData {
   zones: DeliveryZone[];
   /** Interrupteur général « livraison gratuite » du restaurant. */
   freeDeliveryEnabled: boolean;
+  /** Horaires indépendants par branche activés. */
+  branchHoursEnabled: boolean;
 }
 
 /**
@@ -26,13 +28,18 @@ export async function fetchDeliveryData(): Promise<DeliveryData | null> {
     const [b, z, r] = await Promise.all([
       fetch(`${url}/rest/v1/branches?select=*&restaurant_id=eq.${RESTAURANT_ID}&order=created_at.asc,name.asc`, opts),
       fetch(`${url}/rest/v1/delivery_zones?select=*&restaurant_id=eq.${RESTAURANT_ID}&is_active=eq.true&order=created_at.asc`, opts),
-      fetch(`${url}/rest/v1/restaurants?select=free_delivery_enabled&id=eq.${RESTAURANT_ID}`, opts),
+      fetch(`${url}/rest/v1/restaurants?select=free_delivery_enabled,branch_hours_enabled&id=eq.${RESTAURANT_ID}`, opts),
     ]);
     if (!b.ok || !z.ok) return null;
-    const restaurant = r.ok ? ((await r.json()) as { free_delivery_enabled?: boolean }[])[0] : undefined;
+    const restaurant = r.ok ? ((await r.json()) as { free_delivery_enabled?: boolean; branch_hours_enabled?: boolean }[])[0] : undefined;
     const branches = ((await b.json()) as Parameters<typeof branchFromRow>[0][]).map(branchFromRow).filter((x): x is Branch => x !== null);
     const zones = ((await z.json()) as Parameters<typeof zoneFromRow>[0][]).map(zoneFromRow).filter((x): x is DeliveryZone => x !== null);
-    return { branches, zones, freeDeliveryEnabled: restaurant?.free_delivery_enabled === true };
+    return {
+      branches,
+      zones,
+      freeDeliveryEnabled: restaurant?.free_delivery_enabled === true,
+      branchHoursEnabled: restaurant?.branch_hours_enabled === true,
+    };
   } catch {
     return null;
   }

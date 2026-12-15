@@ -3,6 +3,7 @@
 import { Product } from "@/types";
 import { useI18n } from "@/lib/i18n/useI18n";
 import type { LayoutTheme } from "@/lib/siteSettings";
+import { localized } from "@/lib/translations";
 
 interface ProductCardProps {
   product: Product;
@@ -13,7 +14,8 @@ interface ProductCardProps {
 
 export function ProductCard({ product, onSelect, variant = "modern" }: ProductCardProps) {
   const isAvailable = product.is_available !== false;
-  const { t, price } = useI18n();
+  const { t, price, language } = useI18n();
+  const description = localized(product.description, product.description_translations, language);
   const hasPromo = Boolean(product.is_promotion && product.promotion_price);
   // V5.13 : price === null = produit sans prix principal → aucun prix affiché (ni « 0 FDJ », ni symbole)
   const finalPrice = hasPromo ? (product.promotion_price ?? product.price) : product.price;
@@ -54,7 +56,7 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
               <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-primary-600">{t.product.promo}</span>
             )}
           </div>
-          <p className="text-xs sm:text-sm text-muted line-clamp-2 mt-0.5">{product.description}</p>
+          <p className="text-xs sm:text-sm text-muted line-clamp-2 mt-0.5">{description}</p>
           {!isAvailable && (
             <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 mt-1">{t.product.outOfStock}</p>
           )}
@@ -161,7 +163,7 @@ export function ProductCard({ product, onSelect, variant = "modern" }: ProductCa
         </h3>
         
         <p className="text-xs sm:text-sm text-muted mb-2.5 sm:mb-4 line-clamp-2 flex-1">
-          {product.description}
+          {description}
         </p>
 
         <div className="flex items-center justify-between mt-auto pt-2.5 sm:pt-4 border-t border-border w-full">

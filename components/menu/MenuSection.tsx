@@ -8,6 +8,8 @@ import { ProductCard } from "./ProductCard";
 import { ProductModal } from "./ProductModal";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
+import { useHomeContent } from "@/lib/useHomeContent";
+import { localized } from "@/lib/translations";
 
 // Disposition de la liste des plats selon le thème (Paramètres → Apparence)
 const LAYOUT_GRID_CLASSES = {
@@ -18,7 +20,8 @@ const LAYOUT_GRID_CLASSES = {
 
 export function MenuSection() {
   const { categories, products, isHydrated, dataSource } = useRestaurantData();
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const { text } = useHomeContent();
   const { settings } = useSiteSettings();
   const layout = settings.layoutTheme;
   const [searchQuery, setSearchQuery] = useState("");
@@ -44,25 +47,35 @@ export function MenuSection() {
       const searchLower = searchQuery.toLowerCase();
       const matchesSearch =
         product.name.toLowerCase().includes(searchLower) ||
-        (product.description || "").toLowerCase().includes(searchLower);
+        (product.description || "").toLowerCase().includes(searchLower) ||
+        localized("", product.description_translations, language).toLowerCase().includes(searchLower);
 
       return matchesCategory && matchesSearch;
     });
-  }, [products, activeCategory, searchQuery]);
+  }, [products, activeCategory, searchQuery, language]);
+
+  const menuTitle = text("menu_title");
+  const menuSubtitle = text("menu_subtitle");
 
   return (
     <section id="menu" data-layout-theme={layout} className={`scroll-mt-16 py-16 md:py-24 ${layout === "minimal" ? "bg-background" : "bg-surface-hover"}`}>
       <div className="container mx-auto px-4">
 
         {/* En-tête de section */}
+        {(menuTitle || menuSubtitle) && (
         <div className="text-center mb-12">
+          {menuTitle && (
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-4">
-            {t.menu.title}
+            {menuTitle}
           </h2>
-          <p className="text-muted max-w-2xl mx-auto">
-            {t.menu.subtitle}
+          )}
+          {menuSubtitle && (
+          <p className="text-muted max-w-2xl mx-auto whitespace-pre-line">
+            {menuSubtitle}
           </p>
+          )}
         </div>
+        )}
 
         {/* Outils de recherche et filtrage */}
         <div className="max-w-4xl mx-auto mb-12 space-y-6">
@@ -74,7 +87,8 @@ export function MenuSection() {
             </div>
             <input
               type="text"
-              placeholder={t.menu.searchPlaceholder}
+              placeholder={text("menu_search")}
+              aria-label={t.menu.searchPlaceholder}
               className="block w-full pl-12 pr-4 py-4 bg-surface border border-border rounded-full text-foreground placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent shadow-sm transition-all"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -93,7 +107,7 @@ export function MenuSection() {
                   : "bg-surface text-muted border-border hover:bg-border/50"
               }`}
             >
-              {t.menu.all}
+              {text("menu_all")}
             </button>
 
             {/* Catégories dynamiques respectant le nouvel ordre d'affichage */}

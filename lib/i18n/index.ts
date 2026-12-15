@@ -55,6 +55,7 @@ const SERVER_ERRORS_EN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Moyen de paiement « (.+) » non reconnu/, (m) => `Payment method “${m[1]}” is not recognized or not supported.`],
   [/^Ce moyen de paiement n'est pas proposé par la branche choisie/, () => "This payment method is not offered by the selected branch."],
   [/^La branche « (.+) » est inconnue ou fermée/, (m) => `The branch “${m[1]}” is unknown or closed.`],
+  [/^La branche (.+) est actuellement fermée/, (m) => `The ${m[1]} branch is currently closed: choose an open branch or try again during its opening hours.`],
   [/^L'adresse de livraison est obligatoire/, () => "A delivery address is required."],
   [/^La zone de livraison est obligatoire/, () => "A delivery area is required."],
   [/^La zone de livraison « (.+) » n'est pas desservie/, (m) => `The delivery area “${m[1]}” is not served by this restaurant.`],

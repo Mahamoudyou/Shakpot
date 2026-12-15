@@ -9,6 +9,11 @@ import { SocialIcon } from "@/components/shared/SocialIcon";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { useRestaurantStatus } from "@/lib/useRestaurantStatus";
 import { toMinutes, zonedNow } from "@/lib/businessHours";
+import { useDelivery } from "@/lib/context/DeliveryContext";
+import { useHomeContent } from "@/lib/useHomeContent";
+import { localized } from "@/lib/translations";
+import { isExternalLink } from "@/lib/homeDelivery";
+import { BranchHoursList } from "@/components/shared/BranchHoursList";
 
 // Style de chaque icône de réseau social
 const SOCIAL_STYLES: Record<SocialPlatform, { label: string; className: string; icon: string }> = {
@@ -39,7 +44,16 @@ export function Footer() {
   const currentYear = new Date().getFullYear();
   const { items, totalItemsCount, subtotal, setIsCartOpen } = useCart();
   const { settings } = useSiteSettings();
-  const { t, price } = useI18n();
+  const { t, price, language } = useI18n();
+  const { text, termsUrl } = useHomeContent();
+  const { activeBranches, branchHoursEnabled } = useDelivery();
+  const showBranchHours = branchHoursEnabled && activeBranches.length > 0;
+  const description = localized(settings.description, settings.descriptionTranslations, language);
+  const tagline = text("footer_tagline");
+  const hoursTitle = text("footer_hours_title");
+  const cartTitle = text("footer_cart_title");
+  const cartText = text(totalItemsCount > 0 ? "footer_cart_ready" : "footer_cart_empty");
+  const terms = text("footer_terms");
   const activeSocials = settings.socialLinks.filter((link) => link.isActive && link.value);
   const nameWords = settings.name.split(/\s+/).filter(Boolean);
   const status = useRestaurantStatus();
@@ -87,14 +101,16 @@ export function Footer() {
                 <h3 className="text-2xl font-black text-white tracking-tight">
                   {settings.name}
                 </h3>
+                {tagline && (
                 <p className="text-xs text-primary-500 font-bold uppercase tracking-wider">
-                  {t.footer.tagline}
+                  {tagline}
                 </p>
+                )}
               </div>
             </div>
 
-            {settings.description && (
-              <p className="text-sm text-neutral-400 leading-relaxed max-w-md">{settings.description}</p>
+            {description && (
+              <p className="text-sm text-neutral-400 leading-relaxed max-w-md">{description}</p>
             )}
 
             {/* Informations de contact */}
@@ -165,10 +181,10 @@ export function Footer() {
           </div>
 
           {/* Colonne Droite : Horaires d'ouverture (Paramètres → Entreprise) */}
-          {settings.hoursEnabled && (
+          {(settings.hoursEnabled || showBranchHours) && (
             <div className="md:col-span-5 bg-neutral-900/60 p-6 sm:p-7 rounded-2xl border border-neutral-800/80 backdrop-blur-sm">
               <h4 className="text-lg font-bold text-white mb-5 flex items-center justify-between">
-                <span>{t.footer.openingHours}</span>
+                <span>{hoursTitle}</span>
                 {status && (
                   <span
                     className={`w-2.5 h-2.5 rounded-full ${status.open ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`}
@@ -177,6 +193,9 @@ export function Footer() {
                 )}
               </h4>
 
+              {showBranchHours ? (
+                <BranchHoursList tone="dark" />
+              ) : (
               <div className="space-y-2.5 text-sm">
                 {settings.openingHours.map((d, i) => (
                   <div
@@ -196,6 +215,7 @@ export function Footer() {
                   </div>
                 ))}
               </div>
+              )}
             </div>
           )}
         </div>
@@ -209,15 +229,13 @@ export function Footer() {
               </div>
               <div>
                 <h4 className="text-lg font-bold text-white flex items-center gap-2">
-                  <span>{t.footer.yourCart}</span>
+                  {cartTitle && <span>{cartTitle}</span>}
                   <span className="text-xs bg-primary-600 text-on-primary font-bold px-2 py-0.5 rounded-full">
                     {t.common.items(totalItemsCount)}
                   </span>
                 </h4>
                 <p className="text-xs text-neutral-400">
-                  {totalItemsCount > 0
-                    ? t.footer.cartReady
-                    : t.footer.cartEmpty}
+                  {cartText}
                 </p>
               </div>
             </div>
@@ -235,7 +253,7 @@ export function Footer() {
                   onClick={() => setIsCartOpen(true)}
                   className="py-3 px-6 rounded-2xl bg-primary-600 hover:bg-primary-700 text-on-primary font-bold text-sm shadow-xl shadow-primary-600/30 transition-all transform hover:-translate-y-0.5 flex items-center gap-2"
                 >
-                  <span>{t.footer.checkout}</span>
+                  <span>{text("footer_checkout")}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -284,12 +302,12 @@ export function Footer() {
             </div>
           ) : (
             <div className="mt-4 flex items-center justify-between text-xs text-neutral-400 bg-neutral-950/50 p-3.5 rounded-2xl border border-neutral-800/60">
-              <span>{t.footer.noProducts}</span>
+              <span>{text("footer_no_products")}</span>
               <a
                 href="#menu"
                 className="text-primary-400 hover:text-primary-300 font-bold transition-colors"
               >
-                {t.footer.discover}
+                {text("footer_discover")}
               </a>
             </div>
           )}
@@ -297,18 +315,21 @@ export function Footer() {
 
         {/* Pied de page inférieur (Centré, net, minimaliste) */}
         <div className="pt-8 border-t border-neutral-800/80 flex flex-col items-center justify-center gap-3 text-center">
+          {terms && (
           <div className="flex items-center gap-4 text-xs text-neutral-400">
             <Link
-              href="#"
+              href={termsUrl ?? "#"}
+              {...(termsUrl && isExternalLink(termsUrl) ? { target: "_blank", rel: "noopener noreferrer" } : {})}
               className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
             >
               <LinkIcon className="w-3.5 h-3.5 text-primary-500" />
-              <span>{t.footer.terms}</span>
+              <span>{terms}</span>
             </Link>
           </div>
+          )}
 
           <p className="text-xs text-neutral-500">
-            {t.footer.rights} © {currentYear} — <strong className="text-neutral-400 font-medium">{settings.name}</strong>
+            {text("footer_rights")} © {currentYear} — <strong className="text-neutral-400 font-medium">{settings.name}</strong>
           </p>
         </div>
 
