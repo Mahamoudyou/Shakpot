@@ -39,6 +39,13 @@ interface DeliveryContextType {
   branchHoursEnabled: boolean;
   isLoaded: boolean;
   reload: () => Promise<void>;
+  /** Administration : créer (branchId null) ou modifier une branche (nom et numéro WhatsApp) (V5.17). */
+  saveBranch: (
+    branchId: string | null,
+    branch: { name: string; whatsappPhone: string; displayPhone: string }
+  ) => Promise<DeliveryActionResult>;
+  /** Administration : supprimer une branche et ses réglages (l'historique des commandes est conservé). */
+  deleteBranch: (branchId: string) => Promise<DeliveryActionResult>;
   /** Administration : activer / désactiver la livraison d'une branche. */
   setBranchDelivery: (branchId: string, enabled: boolean) => Promise<DeliveryActionResult>;
   /** Administration : options de service d'une branche (Livraison / Sur place / À emporter). */
@@ -146,6 +153,32 @@ export function DeliveryProvider({
       }
     },
     [useSupabase, reload]
+  );
+
+  const saveBranch = useCallback(
+    (branchId: string | null, branch: { name: string; whatsappPhone: string; displayPhone: string }) =>
+      run(() =>
+        createClient().rpc("admin_save_branch", {
+          p_restaurant_id: RESTAURANT_ID,
+          p_branch_slug: branchId,
+          p_name: branch.name,
+          p_whatsapp_phone: branch.whatsappPhone,
+          p_display_phone: branch.displayPhone,
+        })
+      ),
+    [run]
+  );
+
+  const deleteBranch = useCallback(
+    (branchId: string) =>
+      run(
+        () => createClient().rpc("admin_delete_branch", { p_restaurant_id: RESTAURANT_ID, p_branch_slug: branchId }),
+        () => {
+          setBranches((prev) => prev.filter((b) => b.id !== branchId));
+          setZones((prev) => prev.filter((z) => z.branchId !== branchId));
+        }
+      ),
+    [run]
   );
 
   const setBranchDelivery = useCallback(
@@ -269,6 +302,8 @@ export function DeliveryProvider({
         branchHoursEnabled,
         isLoaded,
         reload,
+        saveBranch,
+        deleteBranch,
         setBranchDelivery,
         setBranchServices,
         saveZone,

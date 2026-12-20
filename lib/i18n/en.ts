@@ -310,6 +310,51 @@ export const en: Dictionary = {
     cacpay: "CAC Bank Mobile",
   },
 
+  /** Invitation à installer l'application (V5.17). */
+  install: {
+    text: "Install our app and order more easily!",
+    textAfterOrder: "Your next order in one tap! Install our app.",
+    button: "Install the app",
+    later: "Later",
+    howTo: "How to install",
+    understood: "Got it",
+    steps: {
+      ios: [
+        "Tap your browser's Share button.",
+        "Choose “Add to Home Screen”.",
+        "Tap “Add”.",
+      ],
+      android: [
+        "Open the browser menu (⋮ or ≡).",
+        "Choose “Install app” or “Add to Home screen”.",
+        "Confirm the installation.",
+      ],
+      desktop: [
+        "Click the install icon on the right of the address bar, or open the ⋮ menu.",
+        "Choose “Install”.",
+        "The app opens in its own window.",
+      ],
+      macSafari: [
+        "Open Safari's “File” menu.",
+        "Choose “Add to Dock”.",
+        "Click “Add”.",
+      ],
+      inApp: [
+        "This page is open inside another app. Copy the site address.",
+        "Open Chrome (Android) or Safari (iPhone) and paste the address.",
+        "Tap “Install the app” again.",
+      ],
+      unsupported: [
+        "This browser cannot install the app. Copy the site address.",
+        "Open it with Chrome or Edge, or on your phone.",
+        "Click “Install the app” again.",
+      ],
+    },
+    copyLink: "Copy the site address",
+    copied: "Address copied",
+    preview: "App preview",
+  },
+
   language: {
     choose: "Choose your language",
     chooseHint: "You can change it at any time.",

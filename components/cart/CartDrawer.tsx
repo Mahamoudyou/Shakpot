@@ -51,6 +51,7 @@ import { getDictionary, translateServerError } from "@/lib/i18n";
 import { useBranchOpening } from "@/lib/useRestaurantStatus";
 import { useProductSchedule } from "@/lib/useProductSchedule";
 import { formatPrice } from "@/lib/currency";
+import { requestInstallAfterOrder } from "@/lib/installPrompt";
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
 interface ServerOrder {
@@ -300,6 +301,7 @@ export function CartDrawer() {
       }
       clearCart();
       resetCheckoutForm();
+      requestInstallAfterOrder();
     } else {
       setStep("cart");
       setFormErrors({});
@@ -550,7 +552,7 @@ export function CartDrawer() {
     message += "───────────────────────────\n";
     items.forEach((item, index) => {
       message += `${index + 1}. *${item.product.name}* (${w.quantity} : ${item.quantity})\n`;
-      message += `   📍 *${w.preparation} :* ${item.branch.name}\n`;
+      message += `   📍 *${w.preparation} :* ${primaryBranch.name}\n`;
 
       if (item.selectedOptions && item.selectedOptions.length > 0) {
         const groupedOptions = item.selectedOptions.reduce((acc, opt) => {
@@ -780,7 +782,7 @@ export function CartDrawer() {
                         </div>
 
                         <p className="text-[11px] text-primary-600 font-bold">
-                          📍 {item.branch.name}
+                          📍 {branches.find((b) => b.id === normalizeBranchSlug(item.branch.id || item.branch.name))?.name ?? item.branch.name}
                         </p>
 
                         <p className="text-xs font-bold text-foreground mt-1">
@@ -1400,7 +1402,7 @@ export function CartDrawer() {
                               .join(", ")}
                           </p>
                         )}
-                        <p className="text-primary-600 text-[10px] font-semibold">📍 {item.branch.name}</p>
+                        <p className="text-primary-600 text-[10px] font-semibold">📍 {primaryBranch.name}</p>
                       </div>
                       <span className="font-bold text-foreground shrink-0">
                         {price(item.totalPrice)}

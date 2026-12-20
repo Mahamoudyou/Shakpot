@@ -236,7 +236,7 @@ function mapProduct(p: ProductRow): Product {
     promotion_price: p.promotion_price,
     display_order: normalizeDisplayOrder(p.display_order),
     variation_order: normalizeVariationOrder(p.variation_order),
-    branch_slugs: Array.isArray(p.branch_slugs) && p.branch_slugs.length > 0 ? p.branch_slugs : null,
+    branch_slugs: Array.isArray(p.branch_slugs) ? p.branch_slugs : null,
     availability_schedule: parseProductSchedule(p.availability_schedule),
   };
 }

@@ -13,6 +13,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { BellRing, BellOff, Volume2, VolumeX, Smartphone, Loader2, ArrowRight, Info } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { useAdminSession } from "@/components/admin/AdminSession";
 import {
   OrderAlertSound,
   PushSupport,
@@ -97,6 +98,8 @@ export function OrderAlertsProvider({
   suspended?: boolean;
 }) {
   const enabledBackend = isSupabaseConfigured();
+  // V5.17 : la base ne renvoie que les commandes des branches du membre ; rechargé si elles changent
+  const branchKey = useAdminSession()?.branchSlugs?.join(",") ?? "*";
   const [pendingIds, setPendingIds] = useState<string[]>([]);
   const [acknowledgingIds, setAcknowledgingIds] = useState<string[]>([]);
   const [settings, setSettings] = useState<OrderAlertSettings>({ enabled: true, sound: "sonnerie" });
@@ -190,7 +193,7 @@ export function OrderAlertsProvider({
       window.removeEventListener("online", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [enabledBackend, loadPending]);
+  }, [enabledBackend, loadPending, branchKey]);
 
   // ---------- Réglages (Paramètres → Entreprise → Alertes) ----------
   useEffect(() => {

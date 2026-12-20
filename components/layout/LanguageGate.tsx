@@ -4,8 +4,8 @@ import { useEffect, useRef } from "react";
 import { Globe } from "lucide-react";
 import { LANGUAGE_OPTIONS } from "@/lib/siteSettings";
 import { getDictionary } from "@/lib/i18n";
-import { useSiteLanguage } from "@/lib/i18n/useI18n";
-import { setStoredLanguage, useIsClient } from "@/lib/i18n/visitorLanguage";
+import { useMustChooseLanguage, useSiteLanguage } from "@/lib/i18n/useI18n";
+import { setStoredLanguage } from "@/lib/i18n/visitorLanguage";
 
 /**
  * - Met à jour la langue de la page (<html lang>) : celle du visiteur, « fr » dans l'administration.
@@ -14,16 +14,13 @@ import { setStoredLanguage, useIsClient } from "@/lib/i18n/visitorLanguage";
  *   mémorisé ; il se change ensuite avec le sélecteur de l'en-tête.
  */
 export function LanguageGate() {
-  const { language, available, stored, isAdminPage } = useSiteLanguage();
-  const isClient = useIsClient();
+  const { language, available, isAdminPage } = useSiteLanguage();
+  const mustChoose = useMustChooseLanguage();
   const firstButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     document.documentElement.lang = isAdminPage ? "fr" : language;
   }, [language, isAdminPage]);
-
-  const mustChoose =
-    isClient && !isAdminPage && available.length > 1 && !(stored && (available as string[]).includes(stored));
 
   // Page bloquée derrière la fenêtre : pas de défilement, focus sur le premier choix
   useEffect(() => {

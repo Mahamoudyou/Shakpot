@@ -312,6 +312,51 @@ export const om: Dictionary = {
     cacpay: "CAC Bank Mobile",
   },
 
+  /** Invitation à installer l'application (V5.17). */
+  install: {
+    text: "Appii keenya fe'aatii salphaatti ajajaa!",
+    textAfterOrder: "Ajajni keessan itti aanu tuqaa tokkoon! Appii keenya fe'aa.",
+    button: "Appii fe'i",
+    later: "Booda",
+    howTo: "Akkaataa itti fe'an",
+    understood: "Hubadheera",
+    steps: {
+      ios: [
+        "Mallattoo Qoodi (Share) biraawzara keessanii tuqaa.",
+        "“Add to Home Screen” filadhaa.",
+        "“Add” tuqaa.",
+      ],
+      android: [
+        "Baafata biraawzaraa (⋮ ykn ≡) banaa.",
+        "“Install app” ykn “Add to Home screen” filadhaa.",
+        "Fe'iinsa mirkaneessaa.",
+      ],
+      desktop: [
+        "Mallattoo fe'iinsaa gara mirga sarara teessoo irra jiru cuqaasaa, ykn baafata ⋮ banaa.",
+        "“Install” filadhaa.",
+        "Appiin foddaa mataa isaa keessatti banama.",
+      ],
+      macSafari: [
+        "Baafata “File” Safari banaa.",
+        "“Add to Dock” filadhaa.",
+        "“Add” cuqaasaa.",
+      ],
+      inApp: [
+        "Fuulli kun appii biraa keessatti banameera. Teessoo marsariitii garagalchaa.",
+        "Chrome (Android) ykn Safari (iPhone) banaatii teessoo sana maxxansaa.",
+        "“Appii fe'i” irra deebi'aa tuqaa.",
+      ],
+      unsupported: [
+        "Biraawzarri kun appii fe'uu hin danda'u. Teessoo marsariitii garagalchaa.",
+        "Chrome ykn Edge'n, ykn bilbila keessaniin banaa.",
+        "“Appii fe'i” irra deebi'aa cuqaasaa.",
+      ],
+    },
+    copyLink: "Teessoo marsariitii garagalchi",
+    copied: "Teessoon garagalfameera",
+    preview: "Durargii appii",
+  },
+
   language: {
     choose: "Afaan keessan filadhaa",
     chooseHint: "Yeroo barbaaddanitti jijjiiruu dandeessu.",

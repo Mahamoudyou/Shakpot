@@ -53,6 +53,33 @@ export interface DeliveryZone {
   createdAt: string;
 }
 
+export const BRANCH_NAME_MAX = 60;
+
+/** Ce que la suppression d'une branche modifie (RPC admin_branch_usage). */
+export interface BranchUsage {
+  zones: number;
+  payments: number;
+  /** Produits vendus uniquement dans cette branche. */
+  productsOnly: number;
+  /** Membres Staff affectés uniquement à cette branche. */
+  staffOnly: number;
+  orders: number;
+  openOrders: number;
+}
+
+export function branchUsageFromJson(data: unknown): BranchUsage {
+  const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const num = (key: string) => Number(row[key]) || 0;
+  return {
+    zones: num("zones"),
+    payments: num("payments"),
+    productsOnly: num("products_only"),
+    staffOnly: num("staff_only"),
+    orders: num("orders"),
+    openOrders: num("open_orders"),
+  };
+}
+
 export const ZONE_NAME_MAX = 60;
 export const ZONE_DESCRIPTION_MAX = 200;
 export const ZONE_PRICE_MAX = 1_000_000;

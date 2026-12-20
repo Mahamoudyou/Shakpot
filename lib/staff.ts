@@ -20,7 +20,7 @@ export const MANAGED_ROLES: { value: ManagedRole; label: string; description: st
   {
     value: "staff",
     label: "Staff",
-    description: "Accès uniquement à la page Commandes, pour consulter et traiter les commandes.",
+    description: "Accès uniquement à la page Commandes, pour consulter et traiter les commandes de ses branches.",
   },
 ];
 
@@ -43,9 +43,17 @@ export interface StaffMember {
   canDelete: boolean;
   /** S'agit-il du compte connecté ? */
   isSelf: boolean;
+  /** Staff : branches affectées (slugs) ; null = toutes ; [] = aucune. Toujours null pour un Admin (V5.17). */
+  branchSlugs: string[] | null;
 }
 
-export interface StaffFormInput {
+/** Choix des branches d'un membre Staff (V5.17). « Toutes » comprend les branches ajoutées plus tard. */
+export interface StaffBranchChoice {
+  allBranches: boolean;
+  branchSlugs: string[];
+}
+
+export interface StaffFormInput extends StaffBranchChoice {
   name: string;
   email: string;
   password: string;
@@ -59,6 +67,8 @@ export interface StaffFormClean {
   email: string;
   password: string;
   role: ManagedRole;
+  /** null = toutes les branches (toujours null pour un Admin) */
+  branchSlugs: string[] | null;
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/;
@@ -81,13 +91,27 @@ function utf8Length(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
+/** Valeur enregistrée : null = toutes les branches ; sinon uniquement des branches existantes. */
+export function staffBranchesToSave(choice: StaffBranchChoice, branchIds: string[]): string[] | null {
+  return choice.allBranches ? null : branchIds.filter((id) => choice.branchSlugs.includes(id));
+}
+
+/** Au moins une branche est obligatoire pour un membre Staff (null = choix valide). */
+export function staffBranchError(choice: StaffBranchChoice, branchIds: string[]): string | null {
+  if (branchIds.length === 0) return "Aucune branche disponible : ajoutez d'abord une branche dans Paramètres → Entreprise.";
+  return staffBranchesToSave(choice, branchIds)?.length === 0
+    ? "Sélectionnez au moins une branche pour ce membre Staff."
+    : null;
+}
+
 /**
  * Validation du formulaire « Ajouter un membre ».
  * Nom : un seul mot suffit. Mot de passe : 8 caractères minimum, lettres, chiffres et caractères
  * spéciaux acceptés.
  */
 export function validateStaffForm(
-  input: StaffFormInput
+  input: StaffFormInput,
+  branchIds: string[]
 ): { ok: true; value: StaffFormClean } | { ok: false; errors: StaffFormErrors } {
   const errors: StaffFormErrors = {};
   const name = normalizeStaffName(input.name);
@@ -109,9 +133,22 @@ export function validateStaffForm(
   }
 
   if (input.role !== "admin" && input.role !== "staff") errors.role = "Choisissez un rôle : Admin ou Staff.";
+  if (input.role === "staff") {
+    const branchError = staffBranchError(input, branchIds);
+    if (branchError) errors.branchSlugs = branchError;
+  }
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
-  return { ok: true, value: { name, email, password: input.password, role: input.role as ManagedRole } };
+  return {
+    ok: true,
+    value: {
+      name,
+      email,
+      password: input.password,
+      role: input.role as ManagedRole,
+      branchSlugs: input.role === "staff" ? staffBranchesToSave(input, branchIds) : null,
+    },
+  };
 }
 
 /** Ligne renvoyée par la RPC admin_list_staff → membre affiché (les comptes owner sont exclus). */
@@ -125,6 +162,7 @@ export function staffFromRow(row: {
   created_at: string;
   can_delete: boolean;
   is_self: boolean;
+  branch_slugs?: string[] | null;
 }): StaffMember | null {
   if (row.role !== "admin" && row.role !== "staff") return null;
   return {
@@ -137,6 +175,7 @@ export function staffFromRow(row: {
     createdAt: row.created_at,
     canDelete: row.can_delete === true,
     isSelf: row.is_self === true,
+    branchSlugs: row.role === "staff" && Array.isArray(row.branch_slugs) ? row.branch_slugs : null,
   };
 }
 

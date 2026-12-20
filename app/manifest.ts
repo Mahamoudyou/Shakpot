@@ -29,6 +29,8 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     display: "standalone",
     background_color: background,
     theme_color: settings.primaryColor,
+    // Permet au site de savoir que l'application est déjà installée (aucune invitation dans ce cas)
+    related_applications: [{ platform: "webapp", url: "/manifest.webmanifest" }],
     icons: [
       { src: appIconPath("192", version), sizes: "192x192", type: "image/png", purpose: "any" },
       { src: appIconPath("512", version), sizes: "512x512", type: "image/png", purpose: "any" },

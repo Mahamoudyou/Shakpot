@@ -79,7 +79,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
   // V5.14 : seules les branches où CE produit est disponible peuvent être choisies
   const productBranches = activeBranches.filter((b) => productAvailableInBranch(product, b.id));
   const isRestricted = productBranches.length < activeBranches.length;
-  const lockedBranchUnavailable = Boolean(lockedBranch && !productAvailableInBranch(product, lockedBranch.id));
+  // (ou branche du panier supprimée entre-temps)
+  const lockedBranchUnavailable = Boolean(lockedBranch && !productBranches.some((b) => b.id === lockedBranch.id));
   const noBranchAvailable = productBranches.length === 0;
   const lockedBranchClosed = Boolean(
     lockedBranch && !lockedBranchUnavailable && !branchOpening(lockedBranch.id).open

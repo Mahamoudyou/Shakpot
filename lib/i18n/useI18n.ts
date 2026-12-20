@@ -6,7 +6,7 @@ import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { formatPrice, getCurrency } from "@/lib/currency";
 import { clientLanguages } from "@/lib/siteSettings";
 import { getDictionary } from "./index";
-import { useStoredLanguage } from "./visitorLanguage";
+import { useIsClient, useStoredLanguage } from "./visitorLanguage";
 
 /**
  * Langue de l'interface client : celle choisie par le visiteur si elle est activée pour les
@@ -22,6 +22,13 @@ export function useSiteLanguage() {
   const language =
     !isAdminPage && stored && (available as string[]).includes(stored) ? stored : settings.language;
   return { language, available, stored, isAdminPage };
+}
+
+/** Le visiteur doit-il encore choisir sa langue ? (fenêtre de première visite, LanguageGate) */
+export function useMustChooseLanguage(): boolean {
+  const { available, stored, isAdminPage } = useSiteLanguage();
+  const isClient = useIsClient();
+  return isClient && !isAdminPage && available.length > 1 && !(stored && (available as string[]).includes(stored));
 }
 
 /**

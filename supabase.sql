@@ -1,6 +1,16 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.16 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.17 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.17 :
+--   * Personnel par branche : restaurant_staff.branch_slugs (NULL = toutes les branches, cas de tous les
+--     comptes existants), fonction can_access_branch utilisée par les politiques RLS des commandes, la
+--     confirmation de réception et les notifications ; RPC admin_set_staff_branches ;
+--     admin_create_staff_account : p_branch_slugs ; admin_list_staff renvoie branch_slugs
+--   * Gestion centralisée des branches (Paramètres → Entreprise) : RPC admin_save_branch,
+--     admin_branch_usage, admin_delete_branch ; nettoyage des données liées par le déclencheur
+--     trg_branches_cleanup (l'historique des commandes est toujours conservé)
+--   * Les branches et zones de départ ne sont insérées que si le restaurant n'a encore aucune branche
 --
 -- V5.16 :
 --   * Disponibilité programmée des produits : products.availability_schedule (jours, heure de début et
@@ -240,7 +250,7 @@ UPDATE public.restaurants SET phone_country = 'DJ'
 WHERE phone_country IS NULL AND (phone IS NULL OR phone LIKE '+253%');
 
 -- ==============================================================================
--- 2 bis. TABLE DES BRANCHES (POINTS DE VENTE) — miroir de data/deliveryZones.ts
+-- 2 bis. TABLE DES BRANCHES (POINTS DE VENTE) — gérées dans Paramètres → Entreprise (V5.17)
 -- ==============================================================================
 CREATE TABLE IF NOT EXISTS public.branches (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
@@ -298,12 +308,16 @@ END $branch_services$;
 -- Utilisés uniquement si restaurants.branch_hours_enabled ; NULL = non configurés (branche alors fermée).
 ALTER TABLE public.branches ADD COLUMN IF NOT EXISTS opening_hours JSONB;
 
+-- Branches de départ du premier restaurant. V5.17 : insérées UNIQUEMENT s'il n'a encore aucune branche
+-- (une branche supprimée ou renommée dans l'administration n'est jamais recréée par ce script).
 INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
-VALUES
+SELECT v.restaurant_id::uuid, v.slug, v.name, v.whatsapp_phone, v.display_phone, v.is_active
+FROM (VALUES
   ('00000000-0000-0000-0000-000000000001', 'einguella', 'EINGUELLA', '25377711448', '+253 77 71 14 48', true),
   ('00000000-0000-0000-0000-000000000001', 'balbala_11', 'BALBALA 11', '25377028142', '+253 77 02 81 42', true),
   ('00000000-0000-0000-0000-000000000001', 'balbala_noc', 'BALBALA NOC', '25377239952', '+253 77 23 99 52', true)
--- V5.7 : non destructif (les réglages faits ensuite dans l'administration sont conservés)
+) AS v (restaurant_id, slug, name, whatsapp_phone, display_phone, is_active)
+WHERE NOT EXISTS (SELECT 1 FROM public.branches b WHERE b.restaurant_id = v.restaurant_id::uuid)
 ON CONFLICT (restaurant_id, slug) DO NOTHING;
 
 -- ==============================================================================
@@ -335,7 +349,10 @@ ALTER TABLE public.delivery_zones ADD COLUMN IF NOT EXISTS description TEXT;
 -- pour ne jamais recréer une zone supprimée ni écraser un tarif modifié dans Paramètres → Livraison.
 DO $seed_zones$
 BEGIN
-IF NOT EXISTS (SELECT 1 FROM public.delivery_zones WHERE restaurant_id = '00000000-0000-0000-0000-000000000001') THEN
+IF NOT EXISTS (SELECT 1 FROM public.delivery_zones WHERE restaurant_id = '00000000-0000-0000-0000-000000000001')
+   -- V5.17 : seulement si les branches de départ existent (jamais de zone rattachée à une branche supprimée)
+   AND (SELECT count(*) FROM public.branches
+        WHERE restaurant_id = '00000000-0000-0000-0000-000000000001' AND slug IN ('einguella', 'balbala_11', 'balbala_noc')) = 3 THEN
 INSERT INTO public.delivery_zones (restaurant_id, zone_slug, name, branch_slug, price, estimated_time, free_hour_start, free_hour_end, is_active)
 VALUES
   -- BALBALA 11
@@ -456,6 +473,10 @@ ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS role TEXT DEFAULT '
 -- un admin ne supprime que les comptes qu'il a lui-même créés).
 ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS display_name TEXT;
 ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+-- V5.17 : branches dont un membre Staff reçoit et voit les commandes (slugs de public.branches).
+-- NULL = toutes les branches, y compris les futures (cas de tous les comptes existants) ; {} = aucune.
+-- Sans effet pour les rôles owner et admin, qui voient toujours toutes les branches.
+ALTER TABLE public.restaurant_staff ADD COLUMN IF NOT EXISTS branch_slugs TEXT[];
 CREATE INDEX IF NOT EXISTS idx_restaurant_staff_created_by ON public.restaurant_staff (created_by);
 
 -- ==============================================================================
@@ -504,6 +525,31 @@ STABLE
 AS $$
   SELECT public.is_restaurant_member(lookup_restaurant_id, ARRAY['owner']);
 $$;
+
+-- V5.17 : le compte connecté a-t-il accès aux commandes de cette branche ?
+-- owner / admin : toujours ; staff : toutes les branches (branch_slugs NULL) ou celles qui lui sont affectées.
+CREATE OR REPLACE FUNCTION public.can_access_branch(lookup_restaurant_id UUID, lookup_branch_slug TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT CASE
+    WHEN (auth.jwt() ->> 'role') = 'service_role' THEN TRUE
+    WHEN auth.uid() IS NULL THEN FALSE
+    ELSE EXISTS (
+      SELECT 1
+      FROM public.restaurant_staff
+      WHERE user_id = auth.uid()
+        AND restaurant_id = lookup_restaurant_id
+        AND (role IN ('owner', 'admin') OR branch_slugs IS NULL OR lookup_branch_slug = ANY(branch_slugs))
+    )
+  END;
+$$;
+
+REVOKE ALL ON FUNCTION public.can_access_branch(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.can_access_branch(UUID, TEXT) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.get_user_restaurant_ids()
 RETURNS SETOF UUID
@@ -2171,12 +2217,13 @@ CREATE POLICY "Admins manage variation_options" ON public.variation_options
   );
 
 -- H. COMMANDES : FERMÉES AU PUBLIC DIRECT (ACCÈS RÉSERVÉ AU PERSONNEL)
+-- V5.17 : un membre Staff n'accède qu'aux commandes de ses branches (temps réel compris)
 CREATE POLICY "Staff view orders" ON public.orders
-  FOR SELECT USING (public.is_restaurant_member(restaurant_id));
+  FOR SELECT USING (public.can_access_branch(restaurant_id, branch_slug));
 
 CREATE POLICY "Staff update orders" ON public.orders
-  FOR UPDATE USING (public.is_restaurant_member(restaurant_id))
-  WITH CHECK (public.is_restaurant_member(restaurant_id));
+  FOR UPDATE USING (public.can_access_branch(restaurant_id, branch_slug))
+  WITH CHECK (public.can_access_branch(restaurant_id, branch_slug));
 
 CREATE POLICY "Admins delete orders" ON public.orders
   FOR DELETE USING (public.is_restaurant_admin(restaurant_id));
@@ -2187,7 +2234,7 @@ CREATE POLICY "Staff view order items" ON public.order_items
     EXISTS (
       SELECT 1 FROM public.orders o 
       WHERE o.id = order_items.order_id 
-        AND public.is_restaurant_member(o.restaurant_id)
+        AND public.can_access_branch(o.restaurant_id, o.branch_slug)
     )
   );
 
@@ -2196,7 +2243,7 @@ CREATE POLICY "Staff manage order items" ON public.order_items
     EXISTS (
       SELECT 1 FROM public.orders o 
       WHERE o.id = order_items.order_id 
-        AND public.is_restaurant_member(o.restaurant_id)
+        AND public.can_access_branch(o.restaurant_id, o.branch_slug)
     )
   );
 
@@ -3498,7 +3545,7 @@ GRANT EXECUTE ON FUNCTION public.admin_delete_delivery_zone(UUID, UUID) TO authe
 -- ------------------------------------------------------------------------------
 -- V5.8 : Paramètres → Livraison → Livraison gratuite. Enregistre en une seule transaction
 -- l'interrupteur général du restaurant et le créneau de chacune de SES branches.
--- p_branches : [{ "slug": "einguella", "enabled": true, "start": 660, "end": 900 }, ...]
+-- p_branches : [{ "slug": "<branche>", "enabled": true, "start": 660, "end": 900 }, ...]
 -- (minutes depuis minuit ; start > end = créneau qui traverse minuit ; start = end = toute la journée)
 -- ------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.admin_save_free_delivery(
@@ -4330,6 +4377,219 @@ REVOKE ALL ON FUNCTION public.admin_set_branch_services(UUID, TEXT, BOOLEAN, BOO
 GRANT EXECUTE ON FUNCTION public.admin_set_branch_services(UUID, TEXT, BOOLEAN, BOOLEAN, BOOLEAN) TO authenticated, service_role;
 
 -- ==============================================================================
+-- 20 ter bis. V5.17 : GESTION DES BRANCHES (Paramètres → Entreprise → Contact, emplacement et branches)
+-- public.branches est la source unique : fiches produits, panier, WhatsApp, horaires, zones, options de
+-- service, paiements, personnel et alertes lisent tous cette table. Le slug est l'identifiant stable
+-- d'une branche : il ne change jamais quand elle est renommée.
+-- ==============================================================================
+
+-- Suppression d'une branche : retrait de toutes ses données liées. Les commandes ne sont JAMAIS touchées
+-- (elles gardent branch_slug et branch_name) ; ses moyens de paiement partent par clé étrangère.
+-- Un produit ou un membre Staff qui n'avait que cette branche se retrouve sans aucune branche ({}),
+-- jamais avec toutes (NULL).
+CREATE OR REPLACE FUNCTION public.cleanup_deleted_branch()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  -- Suppression du restaurant entier : tout part déjà en cascade
+  IF NOT EXISTS (SELECT 1 FROM public.restaurants WHERE id = OLD.restaurant_id) THEN
+    RETURN NULL;
+  END IF;
+
+  UPDATE public.products
+  SET branch_slugs = array_remove(branch_slugs, OLD.slug),
+      availability_schedule = CASE
+        WHEN jsonb_typeof(availability_schedule -> 'branches') = 'object'
+          THEN availability_schedule #- ARRAY['branches', OLD.slug]
+        ELSE availability_schedule
+      END,
+      updated_at = timezone('utc'::text, now())
+  WHERE restaurant_id = OLD.restaurant_id
+    AND (OLD.slug = ANY(branch_slugs) OR (availability_schedule -> 'branches') ? OLD.slug);
+
+  UPDATE public.restaurant_staff
+  SET branch_slugs = array_remove(branch_slugs, OLD.slug)
+  WHERE restaurant_id = OLD.restaurant_id AND OLD.slug = ANY(branch_slugs);
+
+  DELETE FROM public.delivery_zones
+  WHERE restaurant_id = OLD.restaurant_id AND branch_slug = OLD.slug;
+
+  -- Prévient les pages ouvertes (le temps réel ne transmet pas les suppressions filtrées par restaurant)
+  UPDATE public.restaurants
+  SET updated_at = timezone('utc'::text, now())
+  WHERE id = OLD.restaurant_id;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.cleanup_deleted_branch() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_branches_cleanup ON public.branches;
+CREATE TRIGGER trg_branches_cleanup
+  AFTER DELETE ON public.branches
+  FOR EACH ROW EXECUTE FUNCTION public.cleanup_deleted_branch();
+
+-- Création (p_branch_slug NULL) ou modification d'une branche. Seuls le nom et le numéro WhatsApp changent.
+CREATE OR REPLACE FUNCTION public.admin_save_branch(
+  p_restaurant_id UUID,
+  p_branch_slug TEXT,
+  p_name TEXT,
+  p_whatsapp_phone TEXT,
+  p_display_phone TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_name TEXT := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_phone TEXT := regexp_replace(coalesce(p_whatsapp_phone, ''), '\D', '', 'g');
+  v_display TEXT := trim(coalesce(p_display_phone, ''));
+  v_slug TEXT := lower(trim(coalesce(p_branch_slug, '')));
+  v_base TEXT;
+  v_n INTEGER := 1;
+  v_branch_hours BOOLEAN;
+  v_general_hours JSONB;
+  v_row public.branches%ROWTYPE;
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent gérer les branches.' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_name = '' THEN
+    RAISE EXCEPTION 'Le nom de la branche est obligatoire.';
+  END IF;
+  IF char_length(v_name) > 60 OR v_name ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'Nom de branche invalide (60 caractères maximum).';
+  END IF;
+  IF coalesce(trim(p_whatsapp_phone), '') = '' THEN
+    RAISE EXCEPTION 'Le numéro WhatsApp est obligatoire.';
+  END IF;
+  -- Numéro international complet : indicatif du pays + numéro (8 à 15 chiffres, norme E.164)
+  IF p_whatsapp_phone ~ '[^0-9 ().+-]' OR v_phone !~ '^[1-9][0-9]{7,14}$' THEN
+    RAISE EXCEPTION 'Numéro WhatsApp invalide : indiquez l''indicatif du pays puis le numéro.';
+  END IF;
+  IF v_display = '' OR char_length(v_display) > 30 OR regexp_replace(v_display, '\D', '', 'g') <> v_phone THEN
+    v_display := '+' || v_phone;
+  END IF;
+
+  -- Une seule modification de branches à la fois pour ce restaurant (noms et identifiants uniques)
+  SELECT branch_hours_enabled, opening_hours INTO v_branch_hours, v_general_hours
+  FROM public.restaurants WHERE id = p_restaurant_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Restaurant introuvable.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.branches
+    WHERE restaurant_id = p_restaurant_id AND slug <> v_slug
+      AND lower(regexp_replace(trim(name), '\s+', ' ', 'g')) = lower(v_name)
+  ) THEN
+    RAISE EXCEPTION 'Une branche porte déjà le nom « % ».', v_name;
+  END IF;
+
+  IF v_slug <> '' THEN
+    UPDATE public.branches
+    SET name = v_name, whatsapp_phone = v_phone, display_phone = v_display
+    WHERE restaurant_id = p_restaurant_id AND slug = v_slug
+    RETURNING * INTO v_row;
+    IF v_row.id IS NULL THEN
+      RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+    END IF;
+    RETURN to_jsonb(v_row);
+  END IF;
+
+  -- Identifiant stable tiré du nom, jamais celui d'une branche existante ni d'une ancienne branche
+  -- présente dans l'historique des commandes.
+  v_base := trim(BOTH '_' FROM left(regexp_replace(
+    translate(lower(v_name), 'àâäáãåçéèêëíìîïñóòôöõúùûüýÿ', 'aaaaaaceeeeiiiinooooouuuuyy'),
+    '[^a-z0-9]+', '_', 'g'), 40));
+  IF v_base = '' THEN
+    v_base := 'branche';
+  END IF;
+  v_slug := v_base;
+  WHILE EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug)
+     OR EXISTS (SELECT 1 FROM public.orders WHERE restaurant_id = p_restaurant_id AND branch_slug = v_slug) LOOP
+    v_n := v_n + 1;
+    v_slug := v_base || '_' || v_n;
+  END LOOP;
+
+  -- Horaires par branche actifs : la nouvelle branche reprend les horaires généraux (sinon elle
+  -- resterait fermée tant que ses horaires ne sont pas configurés).
+  INSERT INTO public.branches (restaurant_id, slug, name, whatsapp_phone, display_phone, opening_hours)
+  VALUES (p_restaurant_id, v_slug, v_name, v_phone, v_display, CASE WHEN v_branch_hours THEN v_general_hours END)
+  RETURNING * INTO v_row;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+-- Ce que la suppression d'une branche va modifier (affiché dans la fenêtre de confirmation)
+CREATE OR REPLACE FUNCTION public.admin_branch_usage(p_restaurant_id UUID, p_branch_slug TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_slug TEXT := lower(trim(coalesce(p_branch_slug, '')));
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent gérer les branches.' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug) THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+  RETURN jsonb_build_object(
+    'zones', (SELECT count(*) FROM public.delivery_zones WHERE restaurant_id = p_restaurant_id AND branch_slug = v_slug AND is_active),
+    'payments', (SELECT count(*) FROM public.payment_methods WHERE restaurant_id = p_restaurant_id AND branch_slug = v_slug),
+    'products_only', (SELECT count(*) FROM public.products WHERE restaurant_id = p_restaurant_id AND branch_slugs = ARRAY[v_slug]),
+    'staff_only', (SELECT count(*) FROM public.restaurant_staff WHERE restaurant_id = p_restaurant_id AND role = 'staff' AND branch_slugs = ARRAY[v_slug]),
+    'orders', (SELECT count(*) FROM public.orders WHERE restaurant_id = p_restaurant_id AND branch_slug = v_slug),
+    'open_orders', (SELECT count(*) FROM public.orders WHERE restaurant_id = p_restaurant_id AND branch_slug = v_slug
+                      AND status NOT IN ('livree', 'annulee'))
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_branch(p_restaurant_id UUID, p_branch_slug TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_slug TEXT := lower(trim(coalesce(p_branch_slug, '')));
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent gérer les branches.' USING ERRCODE = '42501';
+  END IF;
+  PERFORM 1 FROM public.restaurants WHERE id = p_restaurant_id FOR UPDATE;
+
+  IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug) THEN
+    RAISE EXCEPTION 'Branche inconnue pour ce restaurant.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug <> v_slug) THEN
+    RAISE EXCEPTION 'Impossible de supprimer la dernière branche : le site ne pourrait plus recevoir de commandes. Ajoutez d''abord une autre branche.';
+  END IF;
+
+  DELETE FROM public.branches WHERE restaurant_id = p_restaurant_id AND slug = v_slug;
+  RETURN jsonb_build_object('success', true, 'slug', v_slug);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_save_branch(UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_branch_usage(UUID, TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_delete_branch(UUID, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_save_branch(UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_branch_usage(UUID, TEXT) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_delete_branch(UUID, TEXT) TO authenticated, service_role;
+
+-- ==============================================================================
 -- 20 quater. V5.12 : PAGE PERSONNEL (comptes Admin et Staff d'un restaurant)
 -- - Réservé aux owners / admins du restaurant concerné (jamais un autre restaurant).
 -- - Les comptes sont de vrais comptes Supabase Auth (mot de passe haché en bcrypt, jamais en clair),
@@ -4338,6 +4598,39 @@ GRANT EXECUTE ON FUNCTION public.admin_set_branch_services(UUID, TEXT, BOOLEAN, 
 -- - Un admin ne supprime que les comptes qu'il a créés ; un owner peut supprimer tout compte
 --   Admin / Staff de son restaurant ; personne ne supprime son propre compte.
 -- ==============================================================================
+-- V5.17 : liste de branches d'un membre Staff. NULL = toutes ; sinon au moins une branche de CE restaurant.
+CREATE OR REPLACE FUNCTION public.clean_staff_branches(p_restaurant_id UUID, p_branch_slugs TEXT[])
+RETURNS TEXT[]
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_slugs TEXT[];
+BEGIN
+  IF p_branch_slugs IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT array_agg(DISTINCT lower(trim(s)) ORDER BY lower(trim(s))) INTO v_slugs
+  FROM unnest(p_branch_slugs) AS s
+  WHERE coalesce(trim(s), '') <> '';
+  IF v_slugs IS NULL THEN
+    RAISE EXCEPTION 'Sélectionnez au moins une branche pour ce membre Staff.';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM unnest(v_slugs) AS s
+    WHERE NOT EXISTS (SELECT 1 FROM public.branches b WHERE b.restaurant_id = p_restaurant_id AND b.slug = s)
+  ) THEN
+    RAISE EXCEPTION 'Une des branches choisies n''existe pas dans ce restaurant.';
+  END IF;
+  RETURN v_slugs;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.clean_staff_branches(UUID, TEXT[]) FROM PUBLIC, anon, authenticated;
+
+-- V5.17 : colonne branch_slugs ajoutée au résultat (le type de retour change : suppression puis création)
+DROP FUNCTION IF EXISTS public.admin_list_staff(UUID);
 CREATE OR REPLACE FUNCTION public.admin_list_staff(p_restaurant_id UUID)
 RETURNS TABLE (
   user_id UUID,
@@ -4348,7 +4641,8 @@ RETURNS TABLE (
   created_by_name TEXT,
   created_at TIMESTAMPTZ,
   can_delete BOOLEAN,
-  is_self BOOLEAN
+  is_self BOOLEAN,
+  branch_slugs TEXT[]
 )
 LANGUAGE plpgsql
 STABLE
@@ -4379,7 +4673,8 @@ BEGIN
     END,
     s.created_at,
     (s.user_id IS DISTINCT FROM v_uid AND (v_is_owner OR s.created_by = v_uid)),
-    (s.user_id = v_uid)
+    (s.user_id = v_uid),
+    CASE WHEN s.role = 'staff' THEN s.branch_slugs END
   FROM public.restaurant_staff s
   JOIN auth.users u ON u.id = s.user_id
   LEFT JOIN public.restaurant_staff cs ON cs.restaurant_id = s.restaurant_id AND cs.user_id = s.created_by
@@ -4393,12 +4688,15 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_list_staff(UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_list_staff(UUID) TO authenticated, service_role;
 
+-- V5.17 : p_branch_slugs = branches d'un membre Staff (NULL = toutes ; ignoré pour un Admin)
+DROP FUNCTION IF EXISTS public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_create_staff_account(
   p_restaurant_id UUID,
   p_name TEXT,
   p_email TEXT,
   p_password TEXT,
-  p_role TEXT
+  p_role TEXT,
+  p_branch_slugs TEXT[] DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -4410,6 +4708,7 @@ DECLARE
   v_name TEXT := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
   v_email TEXT := lower(trim(coalesce(p_email, '')));
   v_role TEXT := lower(trim(coalesce(p_role, '')));
+  v_branches TEXT[] := NULL;
   v_user_id UUID := gen_random_uuid();
 BEGIN
   IF v_caller IS NULL OR NOT public.is_restaurant_admin(p_restaurant_id) THEN
@@ -4418,6 +4717,9 @@ BEGIN
 
   IF v_role NOT IN ('admin', 'staff') THEN
     RAISE EXCEPTION 'Rôle invalide : choisissez Admin ou Staff.';
+  END IF;
+  IF v_role = 'staff' THEN
+    v_branches := public.clean_staff_branches(p_restaurant_id, p_branch_slugs);
   END IF;
   IF v_name = '' THEN
     RAISE EXCEPTION 'Le nom est obligatoire.';
@@ -4465,15 +4767,53 @@ BEGIN
     RAISE EXCEPTION 'Un compte existe déjà avec cette adresse e-mail.';
   END;
 
-  INSERT INTO public.restaurant_staff (restaurant_id, user_id, role, display_name, created_by)
-  VALUES (p_restaurant_id, v_user_id, v_role, v_name, v_caller);
+  INSERT INTO public.restaurant_staff (restaurant_id, user_id, role, display_name, created_by, branch_slugs)
+  VALUES (p_restaurant_id, v_user_id, v_role, v_name, v_caller, v_branches);
 
   RETURN jsonb_build_object('success', true, 'user_id', v_user_id, 'email', v_email, 'role', v_role, 'display_name', v_name);
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_create_staff_account(UUID, TEXT, TEXT, TEXT, TEXT, TEXT[]) TO authenticated, service_role;
+
+-- V5.17 : modifier les branches d'un membre Staff existant (owner / admin du restaurant)
+CREATE OR REPLACE FUNCTION public.admin_set_staff_branches(
+  p_restaurant_id UUID,
+  p_user_id UUID,
+  p_branch_slugs TEXT[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_branches TEXT[];
+BEGIN
+  IF NOT public.is_restaurant_admin(p_restaurant_id) THEN
+    RAISE EXCEPTION 'Accès refusé : seuls les administrateurs du restaurant peuvent gérer le personnel.' USING ERRCODE = '42501';
+  END IF;
+  SELECT role INTO v_role FROM public.restaurant_staff
+  WHERE restaurant_id = p_restaurant_id AND user_id = p_user_id
+  FOR UPDATE;
+  IF v_role IS NULL THEN
+    RAISE EXCEPTION 'Membre introuvable dans ce restaurant.';
+  END IF;
+  IF v_role <> 'staff' THEN
+    RAISE EXCEPTION 'Les administrateurs ont toujours accès à toutes les branches.';
+  END IF;
+
+  v_branches := public.clean_staff_branches(p_restaurant_id, p_branch_slugs);
+  UPDATE public.restaurant_staff SET branch_slugs = v_branches
+  WHERE restaurant_id = p_restaurant_id AND user_id = p_user_id;
+  RETURN jsonb_build_object('success', true, 'branch_slugs', to_jsonb(v_branches));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_set_staff_branches(UUID, UUID, TEXT[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_set_staff_branches(UUID, UUID, TEXT[]) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.admin_delete_staff_account(p_restaurant_id UUID, p_user_id UUID)
 RETURNS JSONB
@@ -4701,6 +5041,7 @@ DECLARE
   v_queue RECORD;
   v_cfg RECORD;
   v_subs JSONB;
+  v_branch TEXT;
 BEGIN
   UPDATE public.push_queue
   SET claimed_at = now()
@@ -4716,12 +5057,16 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  -- V5.17 : un membre Staff n'est prévenu que des commandes de ses branches
+  SELECT branch_slug INTO v_branch FROM public.orders WHERE id = v_queue.order_id;
+
   SELECT coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
   INTO v_subs
   FROM public.push_subscriptions s
   JOIN public.restaurant_staff rs ON rs.user_id = s.user_id AND rs.restaurant_id = s.restaurant_id
   WHERE s.restaurant_id = v_queue.restaurant_id
-    AND (v_queue.target_user IS NULL OR s.user_id = v_queue.target_user);
+    AND (v_queue.target_user IS NULL OR s.user_id = v_queue.target_user)
+    AND (v_queue.order_id IS NULL OR rs.role IN ('owner', 'admin') OR rs.branch_slugs IS NULL OR v_branch = ANY(rs.branch_slugs));
 
   RETURN jsonb_build_object(
     'kind', CASE WHEN v_queue.order_id IS NULL THEN 'test' ELSE 'order' END,
@@ -4874,10 +5219,11 @@ SET search_path = public
 AS $$
 DECLARE
   v_restaurant UUID;
+  v_branch TEXT;
   v_received TIMESTAMPTZ;
 BEGIN
-  SELECT restaurant_id INTO v_restaurant FROM public.orders WHERE id = p_order_id;
-  IF v_restaurant IS NULL OR auth.uid() IS NULL OR NOT public.is_restaurant_member(v_restaurant) THEN
+  SELECT restaurant_id, branch_slug INTO v_restaurant, v_branch FROM public.orders WHERE id = p_order_id;
+  IF v_restaurant IS NULL OR auth.uid() IS NULL OR NOT public.can_access_branch(v_restaurant, v_branch) THEN
     RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
   END IF;
 
@@ -4939,7 +5285,7 @@ DECLARE
   t TEXT;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders', 'branches', 'delivery_zones', 'payment_methods'] LOOP
+    FOREACH t IN ARRAY ARRAY['restaurants', 'categories', 'products', 'variation_groups', 'variation_options', 'orders', 'branches', 'delivery_zones', 'payment_methods', 'restaurant_staff'] LOOP
       IF NOT EXISTS (
         SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t

@@ -5,7 +5,7 @@
 
 import { getExampleNumber, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max";
 import examples from "libphonenumber-js/examples.mobile.json";
-import { getPhoneCountry, PHONE_COUNTRIES } from "@/lib/phoneCountries";
+import { getPhoneCountry, guessCountryFromPhone, PHONE_COUNTRIES } from "@/lib/phoneCountries";
 
 export type PhoneValidation =
   | { ok: true; e164: string }
@@ -15,6 +15,20 @@ export type PhoneValidation =
 export function examplePhone(iso: string): string {
   const example = getExampleNumber(iso as CountryCode, examples);
   return example ? example.formatNational() : "";
+}
+
+/** « 25377123456 » → « +253 77 12 34 56 » (numéro renvoyé tel quel s'il n'est pas reconnu). */
+export function formatInternationalPhone(phone: string): string {
+  const e164 = `+${phone.replace(/\D/g, "")}`;
+  return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
+}
+
+/** Numéro enregistré → pays et numéro national, pour le modifier dans un formulaire. */
+export function splitPhone(phone: string): { country: string; national: string } {
+  const digits = phone.replace(/\D/g, "");
+  const parsed = parsePhoneNumberFromString(`+${digits}`);
+  const country = PHONE_COUNTRIES.find((c) => c.iso === parsed?.country) ?? guessCountryFromPhone(digits);
+  return { country: country.iso, national: parsed?.formatNational() ?? digits.replace(new RegExp(`^${country.dial}`), "") };
 }
 
 /** Numéro national saisi (+ pays choisi) → « +25377377502 », ou message d'erreur clair. */

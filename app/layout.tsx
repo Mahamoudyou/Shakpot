@@ -9,6 +9,7 @@ import { DeliveryProvider } from "@/lib/context/DeliveryContext";
 import { PaymentProvider } from "@/lib/context/PaymentContext";
 import { AppShell } from "@/components/layout/AppShell";
 import { LanguageGate } from "@/components/layout/LanguageGate";
+import { InstallPromo } from "@/components/layout/InstallPromo";
 import { fetchSiteSettings } from "@/lib/siteSettings.server";
 import { fetchDeliveryData } from "@/lib/delivery.server";
 import {
@@ -98,6 +99,7 @@ export default async function RootLayout({
                   <CartProvider>
                     <AppShell>{children}</AppShell>
                     <LanguageGate />
+                    <InstallPromo />
                   </CartProvider>
                 </PaymentProvider>
               </RestaurantProvider>

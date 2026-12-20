@@ -27,7 +27,10 @@ export type Product = {
   display_order?: number | null;
   /** Rang des groupes de variantes sur la fiche de CE produit : { idGroupe: 1, … } (V5.11). */
   variation_order?: Record<string, number> | null;
-  /** Branches (slugs) où le produit est disponible. null / absent = toutes les branches (V5.14). */
+  /**
+   * Branches (slugs) où le produit est disponible. null / absent = toutes les branches (V5.14).
+   * [] = aucune : sa seule branche a été supprimée (V5.17).
+   */
   branch_slugs?: string[] | null;
   /** Disponibilité programmée (jours et heures). null / absent = aucun horaire (V5.16). */
   availability_schedule?: ProductSchedule | null;
@@ -38,7 +41,8 @@ export function productAvailableInBranch(
   product: Pick<Product, "branch_slugs">,
   branchId: string | null | undefined
 ): boolean {
-  if (!product.branch_slugs || product.branch_slugs.length === 0) return true;
+  if (!product.branch_slugs) return true;
+  if (product.branch_slugs.length === 0) return false;
   if (!branchId) return true;
   return product.branch_slugs.includes(branchId.trim().toLowerCase());
 }

@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { CartItem, Product, SelectedOption } from "@/types";
 import { normalizeBranchSlug } from "@/lib/delivery";
+import { useDelivery } from "@/lib/context/DeliveryContext";
+import { requestInstallAfterOrder } from "@/lib/installPrompt";
 
 /** Branche d'un article : identifiant (slug) normalisé, nom conservé tel qu'enregistré. */
 const normalizeBranch = (branch: { id: string; name: string }) => ({
@@ -47,6 +49,7 @@ const STORAGE_KEY = "shakpot_cart";
 export const ORDER_SENT_KEY = "shakpot_last_order_sent";
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { branches } = useDelivery();
   const [items, setItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -61,6 +64,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (sessionStorage.getItem(ORDER_SENT_KEY) === "1") {
         localStorage.removeItem(STORAGE_KEY);
         sessionStorage.removeItem(ORDER_SENT_KEY);
+        requestInstallAfterOrder(); // retour sur le site après une commande envoyée
       } else {
         const stored = localStorage.getItem(STORAGE_KEY);
         const parsed: unknown = stored ? JSON.parse(stored) : null;
@@ -90,10 +94,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [items, isHydrated]);
 
   // Branche verrouillée pour la commande en cours (dès le premier article)
-  const lockedBranch =
-    items.length > 0 && items[0]?.branch
-      ? normalizeBranch(items[0].branch)
-      : null;
+  // (nom actuel de la branche, même si elle a été renommée depuis l'ajout au panier)
+  const cartBranch = items.length > 0 && items[0]?.branch ? normalizeBranch(items[0].branch) : null;
+  const lockedBranch = cartBranch && {
+    ...cartBranch,
+    name: branches.find((b) => b.id === cartBranch.id)?.name ?? cartBranch.name,
+  };
 
   const addItem = (payload: AddToCartPayload): AddToCartResult => {
     const incomingBranch = normalizeBranch(payload.branch);

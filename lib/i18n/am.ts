@@ -309,6 +309,51 @@ export const am: Dictionary = {
     cacpay: "CAC ባንክ ሞባይል",
   },
 
+  /** Invitation à installer l'application (V5.17). */
+  install: {
+    text: "መተግበሪያችንን ይጫኑ እና በቀላሉ ይዘዙ!",
+    textAfterOrder: "ቀጣዩ ትዕዛዝዎ በአንድ ንክኪ! መተግበሪያችንን ይጫኑ።",
+    button: "መተግበሪያውን ጫን",
+    later: "በኋላ",
+    howTo: "እንዴት እንደሚጫን",
+    understood: "ገባኝ",
+    steps: {
+      ios: [
+        "የአሳሽዎን የማጋራት (Share) ቁልፍ ይንኩ።",
+        "“Add to Home Screen” የሚለውን ይምረጡ።",
+        "“Add” የሚለውን ይንኩ።",
+      ],
+      android: [
+        "የአሳሹን ምናሌ (⋮ ወይም ≡) ይክፈቱ።",
+        "“Install app” ወይም “Add to Home screen” የሚለውን ይምረጡ።",
+        "መጫኑን ያረጋግጡ።",
+      ],
+      desktop: [
+        "በአድራሻ አሞሌው በስተቀኝ ያለውን የመጫኛ ምልክት ይጫኑ ወይም የ⋮ ምናሌውን ይክፈቱ።",
+        "“Install” የሚለውን ይምረጡ።",
+        "መተግበሪያው በራሱ መስኮት ይከፈታል።",
+      ],
+      macSafari: [
+        "የSafari “File” ምናሌን ይክፈቱ።",
+        "“Add to Dock” የሚለውን ይምረጡ።",
+        "“Add” የሚለውን ይጫኑ።",
+      ],
+      inApp: [
+        "ይህ ገጽ በሌላ መተግበሪያ ውስጥ ተከፍቷል። የድረ-ገጹን አድራሻ ይቅዱ።",
+        "Chrome (Android) ወይም Safari (iPhone) ይክፈቱ እና አድራሻውን ይለጥፉ።",
+        "“መተግበሪያውን ጫን” የሚለውን እንደገና ይንኩ።",
+      ],
+      unsupported: [
+        "ይህ አሳሽ መተግበሪያውን መጫን አይችልም። የድረ-ገጹን አድራሻ ይቅዱ።",
+        "በChrome ወይም Edge ወይም በስልክዎ ይክፈቱት።",
+        "“መተግበሪያውን ጫን” የሚለውን እንደገና ይጫኑ።",
+      ],
+    },
+    copyLink: "የድረ-ገጹን አድራሻ ቅዳ",
+    copied: "አድራሻው ተቀድቷል",
+    preview: "የመተግበሪያው ቅድመ እይታ",
+  },
+
   language: {
     choose: "ቋንቋዎን ይምረጡ",
     chooseHint: "በማንኛውም ጊዜ መቀየር ይችላሉ።",

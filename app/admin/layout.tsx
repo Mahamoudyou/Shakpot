@@ -10,6 +10,7 @@ import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
 import { AdminSessionProvider, AdminUser, ROLE_LABELS } from "@/components/admin/AdminSession";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { disableDevicePush } from "@/lib/orderAlerts";
+import type { StaffRole } from "@/types/database.types";
 
 type SessionState =
   | { status: "loading" }
@@ -51,7 +52,7 @@ export default function AdminLayout({
       // Rôle réel lu dans la base (et non dans les métadonnées modifiables par l'utilisateur)
       const { data: membership, error } = await supabase
         .from("restaurant_staff")
-        .select("role")
+        .select("role, branch_slugs")
         .eq("restaurant_id", RESTAURANT_ID)
         .eq("user_id", user.id)
         .maybeSingle();
@@ -77,6 +78,7 @@ export default function AdminLayout({
           email: user.email ?? "",
           name: meta?.full_name || meta?.name || null,
           role: membership.role,
+          branchSlugs: membership.role === "staff" ? membership.branch_slugs : null,
         },
       });
     };
@@ -94,6 +96,33 @@ export default function AdminLayout({
       subscription?.unsubscribe();
     };
   }, [isLoginPage, router]);
+
+  // V5.17 : branches du membre Staff modifiées pendant qu'il est connecté → prises en compte aussitôt
+  // (les droits eux-mêmes sont appliqués par la base, RLS)
+  const userId = session.status === "ready" ? session.user.id : null;
+  useEffect(() => {
+    if (!userId || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`shakpot-membership-${userId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "restaurant_staff", filter: `user_id=eq.${userId}` },
+        (payload) => {
+          const row = payload.new as { restaurant_id?: string; role?: StaffRole; branch_slugs?: string[] | null };
+          if (row.restaurant_id !== RESTAURANT_ID) return;
+          setSession((prev) =>
+            prev.status === "ready"
+              ? { ...prev, user: { ...prev.user, branchSlugs: row.role === "staff" ? row.branch_slugs ?? null : null } }
+              : prev
+          );
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [userId]);
 
   const handleSignOut = async () => {
     if (isSupabaseConfigured()) {

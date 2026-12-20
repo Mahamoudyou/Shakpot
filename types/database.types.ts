@@ -240,6 +240,8 @@ export interface Database {
           role: StaffRole
           display_name: string | null
           created_by: string | null
+          /** Staff : branches affectées ; null = toutes ; [] = aucune (V5.17) */
+          branch_slugs: string[] | null
           created_at: string
         }
         Insert: {
@@ -888,6 +890,7 @@ export interface Database {
           created_at: string
           can_delete: boolean
           is_self: boolean
+          branch_slugs: string[] | null
         }[]
       }
       admin_create_staff_account: {
@@ -897,6 +900,39 @@ export interface Database {
           p_email: string
           p_password: string
           p_role: string
+          p_branch_slugs?: string[] | null
+        }
+        Returns: Json
+      }
+      admin_set_staff_branches: {
+        Args: {
+          p_restaurant_id: string
+          p_user_id: string
+          p_branch_slugs: string[] | null
+        }
+        Returns: Json
+      }
+      admin_save_branch: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string | null
+          p_name: string
+          p_whatsapp_phone: string
+          p_display_phone?: string | null
+        }
+        Returns: Json
+      }
+      admin_branch_usage: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string
+        }
+        Returns: Json
+      }
+      admin_delete_branch: {
+        Args: {
+          p_restaurant_id: string
+          p_branch_slug: string
         }
         Returns: Json
       }

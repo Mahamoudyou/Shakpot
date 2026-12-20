@@ -313,6 +313,51 @@ export const so: Dictionary = {
     cacpay: "CAC Bank Mobile",
   },
 
+  /** Invitation à installer l'application (V5.17). */
+  install: {
+    text: "Ku rakibo app-kayaga oo si fudud u dalbo!",
+    textAfterOrder: "Dalabkaaga xiga hal taabasho! Ku rakibo app-kayaga.",
+    button: "Ku rakib app-ka",
+    later: "Hadhow",
+    howTo: "Sida loo rakibo",
+    understood: "Waan fahmay",
+    steps: {
+      ios: [
+        "Taabo badhanka Wadaag (Share) ee browser-kaaga.",
+        "Dooro “Add to Home Screen”.",
+        "Taabo “Add”.",
+      ],
+      android: [
+        "Fur liiska browser-ka (⋮ ama ≡).",
+        "Dooro “Install app” ama “Add to Home screen”.",
+        "Xaqiiji rakibidda.",
+      ],
+      desktop: [
+        "Guji astaanta rakibidda ee midigta barta ciwaanka, ama fur liiska ⋮.",
+        "Dooro “Install”.",
+        "App-ku wuxuu ku furmayaa daaqad u gaar ah.",
+      ],
+      macSafari: [
+        "Fur liiska “File” ee Safari.",
+        "Dooro “Add to Dock”.",
+        "Guji “Add”.",
+      ],
+      inApp: [
+        "Boggan wuxuu ku dhex furan yahay app kale. Koobi ciwaanka bogga.",
+        "Fur Chrome (Android) ama Safari (iPhone) oo ku dheji ciwaanka.",
+        "Mar kale taabo “Ku rakib app-ka”.",
+      ],
+      unsupported: [
+        "Browser-kani ma rakibi karo app-ka. Koobi ciwaanka bogga.",
+        "Ku fur Chrome ama Edge, ama taleefankaaga.",
+        "Mar kale guji “Ku rakib app-ka”.",
+      ],
+    },
+    copyLink: "Koobi ciwaanka bogga",
+    copied: "Ciwaanka waa la koobiyeeyay",
+    preview: "Muuqaalka app-ka",
+  },
+
   language: {
     choose: "Dooro luqaddaada",
     chooseHint: "Waad beddeli kartaa waqti kasta.",

@@ -148,7 +148,7 @@ export function MenuTab({
     setImagePreviewUrl(p.image_url || "");
     setIsAvailable(p.is_available !== false);
     setBranchSlugs(
-      p.branch_slugs && p.branch_slugs.length > 0
+      p.branch_slugs
         ? allBranchIds.filter((id) => p.branch_slugs!.includes(id))
         : allBranchIds
     );
@@ -478,7 +478,6 @@ export function MenuTab({
                   </p>
 
                   {product.branch_slugs &&
-                    product.branch_slugs.length > 0 &&
                     branches.length > 0 &&
                     !allBranchIds.every((id) => product.branch_slugs!.includes(id)) && (
                     <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-3 flex items-center gap-1 line-clamp-1">

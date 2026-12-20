@@ -22,9 +22,11 @@ DECLARE
   v_order_result JSONB;
   v_order_id UUID;
   v_guest_token UUID;
-  v_pm UUID; -- méthode de paiement de BALBALA 11 (Administration → Paiements)
+  v_pm UUID; -- méthode de paiement de la branche de test (Administration → Paiements)
   v_pm_temp BOOLEAN := false;
-  v_svc RECORD; -- réglages d'origine des modes de BALBALA 11 (restaurés à la fin)
+  v_svc RECORD; -- réglages d'origine des modes de la branche de test (restaurés à la fin)
+  v_branch TEXT; -- V5.17 : première branche active du restaurant (aucune branche codée en dur)
+  v_zone UUID := gen_random_uuid();
 BEGIN
   RAISE NOTICE '==================================================';
   RAISE NOTICE 'DÉBUT DES TESTS DE SÉCURITÉ SHAKPOT V5.2';
@@ -85,27 +87,37 @@ BEGIN
   VALUES (v_test_rest2, v_user_owner, 'owner')
   ON CONFLICT (restaurant_id, user_id) DO NOTHING;
 
+  SELECT slug INTO v_branch FROM public.branches
+  WHERE restaurant_id = v_test_rest1 AND is_active ORDER BY created_at, slug LIMIT 1;
+  IF v_branch IS NULL THEN
+    RAISE EXCEPTION 'Aucune branche active : ajoutez une branche dans Paramètres → Entreprise avant de lancer ces tests.';
+  END IF;
+
   -- V5.12 : si le restaurant utilise ses propres moyens de paiement, les commandes de test utilisent
-  -- une méthode de BALBALA 11 (ou une méthode temporaire, créée et supprimée dans cette même
+  -- une méthode de la branche de test (ou une méthode temporaire, créée et supprimée dans cette même
   -- transaction : elle n'est jamais visible sur le site).
   IF EXISTS (SELECT 1 FROM public.payment_methods WHERE restaurant_id = v_test_rest1 AND is_active = true) THEN
     SELECT id INTO v_pm FROM public.payment_methods
-    WHERE restaurant_id = v_test_rest1 AND branch_slug = 'balbala_11' AND is_active = true LIMIT 1;
+    WHERE restaurant_id = v_test_rest1 AND branch_slug = v_branch AND is_active = true LIMIT 1;
     IF v_pm IS NULL THEN
       INSERT INTO public.payment_methods (restaurant_id, branch_slug, method_type, name, merchant_code, is_active)
-      VALUES (v_test_rest1, 'balbala_11', 'other', 'TEST VERIFICATION', '000', true)
+      VALUES (v_test_rest1, v_branch, 'other', 'TEST VERIFICATION', '000', true)
       RETURNING id INTO v_pm;
       v_pm_temp := true;
     END IF;
   END IF;
 
-  -- V5.13 : les tests passent des commandes Sur place / Livraison / À emporter à BALBALA 11.
+  -- V5.13 : les tests passent des commandes Sur place / Livraison / À emporter à la branche de test.
   -- Les 3 modes y sont activés le temps du test, puis les réglages d'origine sont restaurés
   -- (tout le script est une seule transaction : rien n'est visible sur le site).
-  SELECT delivery_enabled, service_dine_in, service_takeaway INTO v_svc
-  FROM public.branches WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
-  UPDATE public.branches SET delivery_enabled = true, service_dine_in = true, service_takeaway = true
-  WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
+  SELECT delivery_enabled, service_dine_in, service_takeaway, free_delivery_enabled INTO v_svc
+  FROM public.branches WHERE restaurant_id = v_test_rest1 AND slug = v_branch;
+  UPDATE public.branches SET delivery_enabled = true, service_dine_in = true, service_takeaway = true, free_delivery_enabled = false
+  WHERE restaurant_id = v_test_rest1 AND slug = v_branch;
+
+  -- Zone de livraison temporaire (200 FDJ), supprimée à la fin
+  INSERT INTO public.delivery_zones (id, restaurant_id, zone_slug, name, branch_slug, price, is_active)
+  VALUES (v_zone, v_test_rest1, 'test_verification_v5', 'ZONE TEST VERIFICATION', v_branch, 200, true);
 
   RAISE NOTICE '✅ [SETUP] Environnements et données de test initialisés.';
 
@@ -152,7 +164,7 @@ BEGIN
     p_customer_phone := '+253 77 99 99 99',
     p_mode := 'sur_place',
     p_table_number := 'T12',
-    p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+    p_branch := v_branch, -- V5.12 : branche obligatoire
     p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object(
@@ -185,24 +197,24 @@ BEGIN
   -- ----------------------------------------------------------------------------
   -- TEST 4 : Tarification serveur des frais de livraison
   -- ----------------------------------------------------------------------------
-  -- Le client demande une livraison à Hodan (BALBALA 11, tarif officiel = 200 FDJ)
+  -- Le client demande une livraison dans la zone de test (tarif officiel = 200 FDJ)
   -- et tente d'injecter des frais de 0 FDJ
   v_order_result := public.create_order_with_items(
     p_restaurant_id := v_test_rest1,
     p_customer_name := 'Test Livraison',
     p_customer_phone := '+253 77 11 22 33',
     p_mode := 'livraison',
-    p_delivery_zone := 'b11_hodan',
+    p_delivery_zone := v_zone::text,
     p_delivery_address := 'Avenue 13, Immeuble 4',
     p_delivery_fee := 0, -- tentative de livraison gratuite frauduleuse
-    p_branch := 'balbala_11',
+    p_branch := v_branch,
     p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object('product_id', v_prod1, 'quantity', 1)
     )
   );
 
-  -- 1 burger à 600 FDJ + frais de livraison Hodan certifiés à 200 FDJ = 800 FDJ
+  -- 1 burger à 600 FDJ + frais de livraison certifiés à 200 FDJ = 800 FDJ
   IF (v_order_result ->> 'delivery_fee')::INTEGER = 200 AND (v_order_result ->> 'total')::INTEGER = 800 THEN
     RAISE NOTICE '✅ [TEST 4 RÉUSSI] Frais de livraison certifiés côté serveur (200 FDJ appliqués).';
   ELSE
@@ -220,7 +232,7 @@ BEGIN
       p_customer_phone := '+253 77 00 00 00',
       p_mode := 'sur_place',
       p_table_number := 'T1',
-      p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+      p_branch := v_branch, -- V5.12 : branche obligatoire
       p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
       p_items := jsonb_build_array(
         jsonb_build_object('product_id', v_prod2, 'quantity', 1)
@@ -255,7 +267,7 @@ BEGIN
       p_customer_phone := '+253 77 00 00 00',
       p_mode := 'sur_place',
       p_table_number := 'T1',
-      p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+      p_branch := v_branch, -- V5.12 : branche obligatoire
       p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
       p_items := '{"invalid": true}'::jsonb
     );
@@ -296,7 +308,7 @@ BEGIN
     p_customer_phone := '+253 77 55 55 55',
     p_mode := 'sur_place',
     p_table_number := '3',
-    p_branch := 'balbala_11', -- V5.12 : branche obligatoire
+    p_branch := v_branch, -- V5.12 : branche obligatoire
     p_payment_method := coalesce(v_pm::text, 'waafi'), -- V5.12 : méthode de la branche si le restaurant a configuré ses paiements
     p_items := jsonb_build_array(
       jsonb_build_object(
@@ -326,8 +338,10 @@ BEGIN
     DELETE FROM public.payment_methods WHERE id = v_pm;
   END IF;
   UPDATE public.branches
-  SET delivery_enabled = v_svc.delivery_enabled, service_dine_in = v_svc.service_dine_in, service_takeaway = v_svc.service_takeaway
-  WHERE restaurant_id = v_test_rest1 AND slug = 'balbala_11';
+  SET delivery_enabled = v_svc.delivery_enabled, service_dine_in = v_svc.service_dine_in, service_takeaway = v_svc.service_takeaway,
+      free_delivery_enabled = v_svc.free_delivery_enabled
+  WHERE restaurant_id = v_test_rest1 AND slug = v_branch;
+  DELETE FROM public.delivery_zones WHERE id = v_zone;
   DELETE FROM public.variation_options WHERE id IN (v_vo1, v_vo2, v_vo3);
   DELETE FROM public.variation_groups WHERE id IN (v_vg1, v_vg2, v_vg3);
   DELETE FROM public.products WHERE id IN (v_prod1, v_prod2);

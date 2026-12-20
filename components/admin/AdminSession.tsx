@@ -8,6 +8,8 @@ export interface AdminUser {
   name: string | null;
   email: string;
   role: StaffRole;
+  /** Staff : branches affectées ; null = toutes (toujours null pour owner / admin) (V5.17). */
+  branchSlugs: string[] | null;
 }
 
 export const ROLE_LABELS: Record<StaffRole, string> = {

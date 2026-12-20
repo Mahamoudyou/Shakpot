@@ -311,6 +311,51 @@ export const fr = {
     cacpay: "CAC Bank Mobile",
   } as Record<string, string>,
 
+  /** Invitation à installer l'application (V5.17). */
+  install: {
+    text: "Installez notre application et commandez plus facilement !",
+    textAfterOrder: "Votre prochaine commande en un clic ! Installez notre application.",
+    button: "Installer l'application",
+    later: "Plus tard",
+    howTo: "Comment installer",
+    understood: "Compris",
+    steps: {
+      ios: [
+        "Touchez le bouton Partager de votre navigateur.",
+        "Choisissez « Sur l'écran d'accueil ».",
+        "Touchez « Ajouter ».",
+      ],
+      android: [
+        "Ouvrez le menu du navigateur (⋮ ou ≡).",
+        "Choisissez « Installer l'application » ou « Ajouter à l'écran d'accueil ».",
+        "Confirmez l'installation.",
+      ],
+      desktop: [
+        "Cliquez sur l'icône d'installation à droite de la barre d'adresse, ou ouvrez le menu ⋮.",
+        "Choisissez « Installer ».",
+        "L'application s'ouvre dans sa propre fenêtre.",
+      ],
+      macSafari: [
+        "Ouvrez le menu « Fichier » de Safari.",
+        "Choisissez « Ajouter au Dock ».",
+        "Cliquez sur « Ajouter ».",
+      ],
+      inApp: [
+        "Cette page est ouverte dans une autre application. Copiez l'adresse du site.",
+        "Ouvrez Chrome (Android) ou Safari (iPhone) et collez l'adresse.",
+        "Touchez de nouveau « Installer l'application ».",
+      ],
+      unsupported: [
+        "Ce navigateur ne permet pas l'installation. Copiez l'adresse du site.",
+        "Ouvrez-la avec Chrome ou Edge, ou sur votre téléphone.",
+        "Cliquez de nouveau sur « Installer l'application ».",
+      ],
+    },
+    copyLink: "Copier l'adresse du site",
+    copied: "Adresse copiée",
+    preview: "Aperçu de l'application",
+  },
+
   /** Choix de la langue du site (fenêtre de première visite + sélecteur). */
   language: {
     choose: "Choisissez votre langue",

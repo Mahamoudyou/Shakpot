@@ -24,6 +24,7 @@ import {
 } from "@/lib/businessHours";
 import { generateUUID } from "@/lib/uuid";
 import type { SettingsSectionProps } from "./settingsSections";
+import { BranchesPanel } from "./BranchesPanel";
 import { BranchServicesPanel } from "./BranchServicesPanel";
 import { BranchHoursDraft, BranchHoursPanel } from "./BranchHoursPanel";
 import { WeeklyHoursEditor } from "./WeeklyHoursEditor";
@@ -281,9 +282,9 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
         </p>
       )}
 
-      {/* ==================== CONTACT & EMPLACEMENT ==================== */}
+      {/* ==================== CONTACT, EMPLACEMENT ET BRANCHES ==================== */}
       <section className="space-y-5">
-        <SectionTitle icon={Globe}>Contact &amp; Emplacement</SectionTitle>
+        <SectionTitle icon={Globe}>Contact, emplacement et branches</SectionTitle>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Adresses */}
           <div className="space-y-3">
@@ -387,6 +388,9 @@ export function CompanySection({ canEdit, onNotify }: SettingsSectionProps) {
             </p>
           </div>
         </div>
+
+        {/* V5.17 : source unique des branches du restaurant (enregistrement séparé) */}
+        <BranchesPanel canEdit={canEdit} onNotify={onNotify} />
       </section>
 
       {/* ==================== FERMETURE EXCEPTIONNELLE ==================== */}

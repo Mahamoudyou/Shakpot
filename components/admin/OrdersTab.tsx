@@ -18,6 +18,7 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { useOrderAlerts, OrderAlertDeviceControls } from "@/components/admin/OrderAlerts";
+import { useAdminSession } from "@/components/admin/AdminSession";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID } from "@/lib/config";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
@@ -91,12 +92,17 @@ interface OrdersTabProps {
 export function OrdersTab({ onNotify }: OrdersTabProps) {
   const { price } = useAdminCurrency();
   const { settings } = useSiteSettings();
-  const { branches } = useDelivery();
+  const { branches: allBranches } = useDelivery();
+  // V5.17 : un membre Staff ne reçoit (RLS) et ne filtre que ses branches ; null = toutes
+  const myBranches = useAdminSession()?.branchSlugs ?? null;
+  const branchKey = myBranches?.join(",") ?? "*";
+  const branches = myBranches ? allBranches.filter((b) => myBranches.includes(b.id)) : allBranches;
   const [orders, setOrders] = useState<OrderWithItems[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"active" | "all" | OrderStatus>("active");
-  const [branchFilter, setBranchFilter] = useState<string>("all");
+  const [pickedBranch, setBranchFilter] = useState<string>("all");
+  const branchFilter = branches.some((b) => b.id === pickedBranch) ? pickedBranch : "all";
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   // V5.14 : réception confirmée par le personnel (sonnerie de CETTE commande arrêtée)
   const alerts = useOrderAlerts();
@@ -155,7 +161,7 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
       if (timer) clearTimeout(timer);
       void supabase.removeChannel(channel);
     };
-  }, [loadOrders]);
+  }, [loadOrders, branchKey]);
 
   const handleStatusChange = async (order: OrderWithItems, status: OrderStatus) => {
     if (status === order.status) return;
@@ -229,7 +235,7 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
             className="px-3 py-2 rounded-xl border border-border bg-surface text-foreground text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
             aria-label="Filtrer par branche"
           >
-            <option value="all">Toutes les branches</option>
+            <option value="all">{myBranches ? "Toutes mes branches" : "Toutes les branches"}</option>
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -249,6 +255,17 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
           </button>
         </div>
       </div>
+
+      {myBranches && (
+        <p className={`text-xs font-semibold flex items-start gap-1.5 ${branches.length > 0 ? "text-muted" : "text-rose-600 dark:text-rose-400"}`}>
+          <Store className="w-3.5 h-3.5 shrink-0 mt-px" />
+          <span>
+            {branches.length > 0
+              ? `Vos branches : ${branches.map((b) => b.name).join(", ")}`
+              : "Aucune branche ne vous est affectée : demandez à un administrateur de choisir vos branches (page Personnel)."}
+          </span>
+        </p>
+      )}
 
       <OrderAlertDeviceControls compact onNotify={onNotify} />
 

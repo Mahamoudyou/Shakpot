@@ -9,24 +9,31 @@ import {
   Loader2,
   Lock,
   Mail,
+  Pencil,
   RefreshCw,
   ShieldCheck,
+  Store,
   Trash2,
   User,
   UserPlus,
   Users,
-  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID, isSupabaseConfigured } from "@/lib/config";
+import { useDelivery } from "@/lib/context/DeliveryContext";
+import { Modal } from "@/components/admin/Modal";
+import { StaffBranchPicker } from "@/components/admin/StaffBranchPicker";
 import {
   MANAGED_ROLES,
   ManagedRole,
   STAFF_NAME_MAX,
   STAFF_PASSWORD_MIN,
+  StaffBranchChoice,
   StaffFormErrors,
   StaffFormInput,
   StaffMember,
+  staffBranchError,
+  staffBranchesToSave,
   staffFromRow,
   staffInitials,
   validateStaffForm,
@@ -36,7 +43,7 @@ const inputClass =
   "w-full pl-10 pr-3 py-2.5 rounded-xl border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40 focus:border-emerald-600 transition-shadow disabled:opacity-60";
 const labelClass = "block text-sm font-bold text-foreground mb-1.5";
 
-const EMPTY_FORM: StaffFormInput = { name: "", email: "", password: "", role: "" };
+const EMPTY_FORM: StaffFormInput = { name: "", email: "", password: "", role: "", allBranches: false, branchSlugs: [] };
 
 type RoleFilter = "all" | ManagedRole;
 
@@ -44,57 +51,6 @@ function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(d);
-}
-
-/** Fenêtre modale (fermeture par Échap, clic sur le fond ou la croix). */
-function Modal({
-  title,
-  busy,
-  onClose,
-  children,
-  footer,
-  size = "md",
-}: {
-  title: string;
-  busy: boolean;
-  onClose: () => void;
-  children: React.ReactNode;
-  footer: React.ReactNode;
-  size?: "sm" | "md";
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, busy]);
-
-  return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !busy && onClose()} />
-      <div
-        className={`relative w-full ${size === "sm" ? "max-w-md" : "max-w-lg"} max-h-[92vh] flex flex-col rounded-2xl bg-surface text-foreground border border-border shadow-2xl`}
-      >
-        <div className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 border-b border-border">
-          <h3 className="text-lg sm:text-xl font-bold">{title}</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-surface-hover disabled:opacity-50"
-            aria-label="Fermer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">{children}</div>
-        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border">
-          {footer}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function RoleBadge({ role }: { role: ManagedRole }) {
@@ -120,12 +76,16 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<RoleFilter>("all");
 
-  const [dialog, setDialog] = useState<null | { kind: "create" } | { kind: "delete"; member: StaffMember }>(null);
+  const [dialog, setDialog] = useState<null | { kind: "create" } | { kind: "delete" | "branches"; member: StaffMember }>(null);
   const [form, setForm] = useState<StaffFormInput>(EMPTY_FORM);
   const [errors, setErrors] = useState<StaffFormErrors>({});
   const [serverError, setServerError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // V5.17 : branches du restaurant (Paramètres → Entreprise), synchronisées en temps réel
+  const { branches } = useDelivery();
+  const [branchChoice, setBranchChoice] = useState<StaffBranchChoice>({ allBranches: false, branchSlugs: [] });
 
   const load = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -186,7 +146,7 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
   };
 
   const handleCreate = async () => {
-    const check = validateStaffForm(form);
+    const check = validateStaffForm(form, branches.map((b) => b.id));
     if (!check.ok) {
       setErrors(check.errors);
       return;
@@ -198,6 +158,7 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
       p_email: check.value.email,
       p_password: check.value.password,
       p_role: check.value.role,
+      p_branch_slugs: check.value.branchSlugs,
     });
     setBusy(false);
     if (error) {
@@ -208,6 +169,43 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
     closeDialog();
     onNotify(`Compte ${roleLabel} créé pour ${check.value.name} : il peut se connecter dès maintenant.`);
     await load();
+  };
+
+  const openBranches = (member: StaffMember) => {
+    setServerError("");
+    setErrors({});
+    setBranchChoice({ allBranches: member.branchSlugs === null, branchSlugs: member.branchSlugs ?? [] });
+    setDialog({ kind: "branches", member });
+  };
+
+  const handleSaveBranches = async (member: StaffMember) => {
+    const branchIds = branches.map((b) => b.id);
+    const problem = staffBranchError(branchChoice, branchIds);
+    if (problem) {
+      setErrors({ branchSlugs: problem });
+      return;
+    }
+    setBusy(true);
+    const { error } = await createClient().rpc("admin_set_staff_branches", {
+      p_restaurant_id: RESTAURANT_ID,
+      p_user_id: member.userId,
+      p_branch_slugs: staffBranchesToSave(branchChoice, branchIds),
+    });
+    setBusy(false);
+    if (error) {
+      setServerError(error.message);
+      return;
+    }
+    closeDialog();
+    onNotify(`Branches de ${member.name} mises à jour : le changement est immédiat.`);
+    await load();
+  };
+
+  /** « Toutes les branches », la liste des noms, ou null (aucune branche : accès à réattribuer). */
+  const branchesLabel = (member: StaffMember): string | null => {
+    if (member.branchSlugs === null) return "Toutes les branches";
+    const names = branches.filter((b) => member.branchSlugs!.includes(b.id)).map((b) => b.name);
+    return names.length > 0 ? names.join(", ") : null;
   };
 
   const handleDelete = async (member: StaffMember) => {
@@ -343,11 +341,34 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
                   <Mail className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{m.email}</span>
                 </p>
+                {m.role === "staff" &&
+                  (branchesLabel(m) ? (
+                    <p className="flex items-start gap-1.5 text-xs font-semibold text-foreground mt-1 min-w-0">
+                      <Store className="w-3.5 h-3.5 shrink-0 mt-px text-emerald-700 dark:text-emerald-400" />
+                      <span className="break-words min-w-0">{branchesLabel(m)}</span>
+                    </p>
+                  ) : (
+                    <p className="flex items-start gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 mt-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                      Aucune branche : ne reçoit aucune commande. Choisissez ses branches.
+                    </p>
+                  ))}
                 <p className="text-[11px] text-muted mt-0.5">
                   Ajouté{m.createdAt ? ` le ${formatDate(m.createdAt)}` : ""}
                   {m.createdByName ? ` par ${m.createdByName}` : ""}
                 </p>
               </div>
+              {m.role === "staff" && (
+                <button
+                  type="button"
+                  onClick={() => openBranches(m)}
+                  className="p-2.5 rounded-xl border border-border text-muted hover:text-foreground hover:bg-surface-hover transition-colors shrink-0"
+                  aria-label={`Modifier les branches de ${m.name}`}
+                  title="Modifier les branches"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
               {m.canDelete ? (
                 <button
                   type="button"
@@ -387,7 +408,8 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
           <ul className="list-disc pl-4 space-y-0.5 text-xs sm:text-sm">
             <li>
               <strong>Admin</strong> : accès complet à l&apos;administration et à la gestion du personnel.{" "}
-              <strong>Staff</strong> : accès uniquement à la page Commandes.
+              <strong>Staff</strong> : accès uniquement à la page Commandes, pour les
+              branches qui lui sont affectées.
             </li>
             <li>Un administrateur ne peut supprimer que les comptes qu&apos;il a lui-même créés (icône cadenas sinon).</li>
             <li>Le compte du propriétaire de la plateforme n&apos;apparaît pas ici et ne peut pas être supprimé.</li>
@@ -570,6 +592,16 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
               {errors.role && <p className="text-xs text-red-600 dark:text-red-400 font-semibold mt-1">{errors.role}</p>}
             </fieldset>
 
+            {form.role === "staff" && (
+              <StaffBranchPicker
+                branches={branches}
+                value={form}
+                error={errors.branchSlugs}
+                disabled={busy}
+                onChange={(choice) => updateForm(choice)}
+              />
+            )}
+
             {serverError && (
               <p role="alert" className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-sm flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -577,6 +609,54 @@ export function StaffTab({ onNotify }: { onNotify: (message: string, kind?: "suc
               </p>
             )}
           </form>
+        </Modal>
+      )}
+
+      {/* V5.17 : modifier les branches d'un membre Staff */}
+      {dialog?.kind === "branches" && (
+        <Modal
+          title={`Branches de ${dialog.member.name}`}
+          busy={busy}
+          onClose={closeDialog}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeDialog}
+                disabled={busy}
+                className="px-4 py-2.5 rounded-xl border border-border text-sm font-semibold text-muted hover:text-foreground hover:bg-surface-hover disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveBranches(dialog.member)}
+                disabled={busy}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold shadow-sm disabled:opacity-60"
+              >
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                Enregistrer
+              </button>
+            </>
+          }
+        >
+          <StaffBranchPicker
+            branches={branches}
+            value={branchChoice}
+            error={errors.branchSlugs}
+            disabled={busy}
+            onChange={(choice) => {
+              setBranchChoice(choice);
+              setErrors({});
+              setServerError("");
+            }}
+          />
+          {serverError && (
+            <p role="alert" className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-sm flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{serverError}</span>
+            </p>
+          )}
         </Modal>
       )}
 
