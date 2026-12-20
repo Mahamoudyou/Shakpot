@@ -36,10 +36,19 @@ interface CountryPhoneSelectProps {
   value: string;
   disabled?: boolean;
   onChange: (iso: string) => void;
+  /** Langue des noms de pays (français par défaut : administration) */
+  names?: "fr" | "en";
+  labels?: { country: string; search: string; none: string };
 }
 
+const ADMIN_LABELS = {
+  country: "Pays du téléphone",
+  search: "Rechercher un pays ou un indicatif",
+  none: "Aucun pays trouvé.",
+};
+
 /** Sélecteur de pays du téléphone : drapeau + nom + indicatif, avec recherche. */
-export function CountryPhoneSelect({ value, disabled, onChange }: CountryPhoneSelectProps) {
+export function CountryPhoneSelect({ value, disabled, onChange, names = "fr", labels = ADMIN_LABELS }: CountryPhoneSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -82,8 +91,8 @@ export function CountryPhoneSelect({ value, disabled, onChange }: CountryPhoneSe
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        aria-label={`Pays du téléphone : ${selected.name.fr} (+${selected.dial})`}
-        title={`${selected.name.fr} (+${selected.dial})`}
+        aria-label={`${labels.country} : ${selected.name[names]} (+${selected.dial})`}
+        title={`${selected.name[names]} (+${selected.dial})`}
         onClick={() => setIsOpen((open) => !open)}
         onKeyDown={(e) => {
           if (e.key === "Escape") setIsOpen(false);
@@ -116,16 +125,16 @@ export function CountryPhoneSelect({ value, disabled, onChange }: CountryPhoneSe
                     choose(results[0].iso);
                   }
                 }}
-                placeholder="Rechercher un pays ou un indicatif"
-                aria-label="Rechercher un pays"
+                placeholder={labels.search}
+                aria-label={labels.search}
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/40"
               />
             </div>
           </div>
 
-          <ul role="listbox" aria-label="Pays" className="max-h-72 overflow-y-auto overscroll-contain py-1">
+          <ul role="listbox" aria-label={labels.country} className="max-h-72 overflow-y-auto overscroll-contain py-1">
             {results.length === 0 && (
-              <li className="px-4 py-3 text-sm text-muted">Aucun pays trouvé.</li>
+              <li className="px-4 py-3 text-sm text-muted">{labels.none}</li>
             )}
             {results.map((country) => {
               const isSelected = country.iso === selected.iso;
@@ -139,7 +148,7 @@ export function CountryPhoneSelect({ value, disabled, onChange }: CountryPhoneSe
                     }`}
                   >
                     <CountryFlag iso={country.iso} />
-                    <span className="flex-1 truncate">{country.name.fr}</span>
+                    <span className="flex-1 truncate">{country.name[names]}</span>
                     <span className="text-muted tabular-nums">+{country.dial}</span>
                     {isSelected && <Check className="w-4 h-4 shrink-0" />}
                   </button>

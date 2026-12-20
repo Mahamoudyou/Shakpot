@@ -13,7 +13,6 @@ import {
   Utensils,
   Bike,
   Package,
-  Phone,
   User,
   MapPin,
   Clock,
@@ -52,6 +51,11 @@ import { useBranchOpening } from "@/lib/useRestaurantStatus";
 import { useProductSchedule } from "@/lib/useProductSchedule";
 import { formatPrice } from "@/lib/currency";
 import { requestInstallAfterOrder } from "@/lib/installPrompt";
+import { getPhoneCountry } from "@/lib/phoneCountries";
+import { formatPhoneDisplay } from "@/lib/siteSettings";
+import { CustomerPhoneField } from "@/components/cart/CustomerPhoneField";
+
+type PhoneRules = typeof import("@/lib/customerPhone");
 
 // Résultat certifié renvoyé par la fonction serveur create_order_with_items
 interface ServerOrder {
@@ -117,6 +121,9 @@ export function CartDrawer() {
   // Informations client (toujours vierges au démarrage d'une nouvelle commande)
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  // Pays du téléphone : null = celui du restaurant (Paramètres → Général)
+  const [chosenPhoneCountry, setChosenPhoneCountry] = useState<string | null>(null);
+  const [phoneRules, setPhoneRules] = useState<PhoneRules | null>(null);
   const [tableNumber, setTableNumber] = useState("");
 
   // Zone de livraison : AUCUNE présélection
@@ -240,6 +247,7 @@ export function CartDrawer() {
     setOrderMode(null);
     setCustomerName("");
     setCustomerPhone("");
+    setChosenPhoneCountry(null);
     setTableNumber("");
     setDeliveryZoneId("");
     setDeliveryAddress("");
@@ -311,6 +319,22 @@ export function CartDrawer() {
     setIsCartOpen(false);
   }, [isOrderSubmitted, clearCart, resetCheckoutForm, setIsCartOpen]);
 
+  // Règles des numéros de téléphone : chargées à l'ouverture du panier
+  useEffect(() => {
+    if (!isCartOpen || phoneRules) return;
+    let cancelled = false;
+    import("@/lib/customerPhone")
+      .then((rules) => {
+        if (!cancelled) setPhoneRules(rules);
+      })
+      .catch(() => {
+        // Réseau coupé : contrôle simplifié (voir readCustomerPhone)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCartOpen, phoneRules]);
+
   // Bloquer le scroll de la page lorsque le panier est ouvert
   useEffect(() => {
     if (isCartOpen) {
@@ -327,6 +351,36 @@ export function CartDrawer() {
   }, [isCartOpen]);
 
   if (!isCartOpen) return null;
+
+  const phoneCountry = getPhoneCountry(chosenPhoneCountry ?? siteSettings.phoneCountry);
+  const phoneExample = phoneRules?.exampleMobile(phoneCountry.iso) ?? "";
+
+  /** Numéro du client au format international « +25377123456 », ou null s'il n'est pas valide. */
+  const readCustomerPhone = (): string | null => {
+    if (phoneRules) return phoneRules.parseCustomerMobile(phoneCountry.iso, customerPhone);
+    const digits = customerPhone.replace(/\D/g, "");
+    if (digits.length < 6 || digits.length > 14) return null;
+    return customerPhone.trim().startsWith("+") ? `+${digits}` : `+${phoneCountry.dial}${digits}`;
+  };
+  const customerE164 = readCustomerPhone() ?? "";
+
+  const phoneField = (
+    <CustomerPhoneField
+      id="cart-phone"
+      country={phoneCountry.iso}
+      value={customerPhone}
+      example={phoneExample}
+      error={formErrors.phone}
+      onCountryChange={(iso) => {
+        setChosenPhoneCountry(iso);
+        setFormErrors((prev) => ({ ...prev, phone: "" }));
+      }}
+      onChange={(value) => {
+        setCustomerPhone(value);
+        if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: "" }));
+      }}
+    />
+  );
 
   // Navigation contrôlée avec réinitialisation du défilement
   const navigateToStep = (newStep: "cart" | "mode" | "summary") => {
@@ -362,12 +416,11 @@ export function CartDrawer() {
       return false;
     }
 
-    // Validation stricte du téléphone : exactement 8 chiffres, commençant impérativement par 77
-    const cleanPhone = customerPhone.replace(/\s+/g, "").trim();
-    if (!cleanPhone) {
+    // Téléphone : numéro mobile valide du pays choisi
+    if (!customerPhone.trim()) {
       errors.phone = t.cart.errorPhoneEmpty;
-    } else if (!/^77\d{6}$/.test(cleanPhone)) {
-      errors.phone = t.cart.errorPhoneFormat;
+    } else if (!customerE164) {
+      errors.phone = t.cart.errorPhoneFormat(phoneCountry.name[language === "fr" ? "fr" : "en"], phoneExample);
     }
 
     // Validation par mode
@@ -449,7 +502,6 @@ export function CartDrawer() {
 
     // Déterminer le numéro WhatsApp officiel de la branche concernée
     const targetPhone = primaryBranch.whatsappPhone;
-    const cleanPhone = customerPhone.replace(/\s+/g, "").trim();
 
     // La fenêtre est ouverte immédiatement (pendant le clic) pour ne pas être bloquée
     // par le navigateur, puis redirigée vers WhatsApp une fois la commande enregistrée.
@@ -465,7 +517,7 @@ export function CartDrawer() {
         const { data, error } = await createClient().rpc("create_order_with_items", {
           p_restaurant_id: RESTAURANT_ID,
           p_customer_name: customerName.trim(),
-          p_customer_phone: cleanPhone,
+          p_customer_phone: customerE164,
           p_mode: orderMode ?? "sur_place",
           p_items: items.map((item) => ({
             product_id: item.product.id,
@@ -521,7 +573,7 @@ export function CartDrawer() {
     // Informations Client
     message += `👤 *${w.customerInfo}*\n`;
     message += `• *${w.name} :* ${customerName.trim() ? customerName.trim() : w.notSpecified}\n`;
-    message += `• *${w.phone} :* +253 ${cleanPhone}\n\n`;
+    message += `• *${w.phone} :* ${formatPhoneDisplay(customerE164)}\n\n`;
 
     // Mode de commande
     message += `📍 *${w.orderMode}*\n`;
@@ -994,37 +1046,7 @@ export function CartDrawer() {
                         />
                       </div>
 
-                      {/* Numéro de téléphone (8 chiffres commençant par 77) */}
-                      <div>
-                        <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
-                          <span className="flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>{t.cart.phone}</span>
-                            <RequiredDot />
-                          </span>
-                          <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
-                        </label>
-                        <input
-                          type="tel"
-                          autoComplete="off"
-                          placeholder={`${t.cart.eg} 77 12 34 56`}
-                          maxLength={12}
-                          value={customerPhone}
-                          onChange={(e) => {
-                            setCustomerPhone(e.target.value);
-                            if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: "" }));
-                          }}
-                          className={`w-full px-3.5 py-2.5 rounded-xl border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 ${
-                            formErrors.phone ? "border-red-500 ring-1 ring-red-500" : "border-border"
-                          }`}
-                        />
-                        {formErrors.phone && (
-                          <p className="text-[11px] text-red-500 mt-1 flex items-center gap-1">
-                            <AlertCircle className="w-3 h-3 shrink-0" />
-                            <span>{formErrors.phone}</span>
-                          </p>
-                        )}
-                      </div>
+                      {phoneField}
 
                       {/* Numéro de table (chiffres uniquement) */}
                       <div>
@@ -1090,37 +1112,7 @@ export function CartDrawer() {
                         />
                       </div>
 
-                      {/* Numéro de téléphone (8 chiffres commençant par 77) */}
-                      <div>
-                        <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
-                          <span className="flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>{t.cart.phone}</span>
-                            <RequiredDot />
-                          </span>
-                          <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
-                        </label>
-                        <input
-                          type="tel"
-                          autoComplete="off"
-                          placeholder={`${t.cart.eg} 77 00 00 00`}
-                          maxLength={12}
-                          value={customerPhone}
-                          onChange={(e) => {
-                            setCustomerPhone(e.target.value);
-                            if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: "" }));
-                          }}
-                          className={`w-full px-3.5 py-2.5 rounded-xl border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 ${
-                            formErrors.phone ? "border-red-500 ring-1 ring-red-500" : "border-border"
-                          }`}
-                        />
-                        {formErrors.phone && (
-                          <p className="text-[11px] text-red-500 mt-1 flex items-center gap-1">
-                            <AlertCircle className="w-3 h-3 shrink-0" />
-                            <span>{formErrors.phone}</span>
-                          </p>
-                        )}
-                      </div>
+                      {phoneField}
 
                       {/* Zone de livraison (AUCUNE présélection automatique) */}
                       <div>
@@ -1224,37 +1216,7 @@ export function CartDrawer() {
                         />
                       </div>
 
-                      {/* Numéro de téléphone (8 chiffres commençant par 77) */}
-                      <div>
-                        <label className="text-xs font-semibold text-foreground flex items-center justify-between gap-1.5 mb-1.5">
-                          <span className="flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-muted" />
-                            <span>{t.cart.phone}</span>
-                            <RequiredDot />
-                          </span>
-                          <span className="text-[10px] text-muted font-medium">(77XXXXXX)</span>
-                        </label>
-                        <input
-                          type="tel"
-                          autoComplete="off"
-                          placeholder={`${t.cart.eg} 77 88 99 00`}
-                          maxLength={12}
-                          value={customerPhone}
-                          onChange={(e) => {
-                            setCustomerPhone(e.target.value);
-                            if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: "" }));
-                          }}
-                          className={`w-full px-3.5 py-2.5 rounded-xl border bg-surface text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 ${
-                            formErrors.phone ? "border-red-500 ring-1 ring-red-500" : "border-border"
-                          }`}
-                        />
-                        {formErrors.phone && (
-                          <p className="text-[11px] text-red-500 mt-1 flex items-center gap-1">
-                            <AlertCircle className="w-3 h-3 shrink-0" />
-                            <span>{formErrors.phone}</span>
-                          </p>
-                        )}
-                      </div>
+                      {phoneField}
 
                       {/* Heure de récupération souhaitée (AUCUNE présélection) */}
                       <div>
@@ -1365,7 +1327,7 @@ export function CartDrawer() {
                     </p>
                   )}
                   <p>
-                    <strong>{t.cart.phoneLabel}</strong> +253 {customerPhone.replace(/\s+/g, "").trim()}
+                    <strong>{t.cart.phoneLabel}</strong> {formatPhoneDisplay(customerE164)}
                   </p>
                   {customerName && (
                     <p>

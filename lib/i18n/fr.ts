@@ -239,7 +239,11 @@ export const fr = {
     noModesBranch: (branch: string) =>
       `Aucun mode de service (livraison, sur place, à emporter) n'est disponible pour la branche ${branch}. Choisissez une autre branche ou contactez directement le restaurant.`,
     errorPhoneEmpty: "Veuillez saisir votre numéro de téléphone",
-    errorPhoneFormat: "Le numéro doit comporter exactement 8 chiffres et commencer par 77 (ex: 77123456)",
+    errorPhoneFormat: (country: string, example: string) =>
+      `Numéro de mobile invalide pour ce pays : ${country}.${example ? ` Exemple : ${example}` : ""}`,
+    phoneCountry: "Pays du téléphone",
+    phoneCountrySearch: "Rechercher un pays ou un indicatif",
+    phoneCountryNone: "Aucun pays trouvé.",
     errorTableEmpty: "Veuillez indiquer votre numéro de table",
     errorTableDigits: "Le numéro de table doit contenir uniquement des chiffres",
     errorZone: "Veuillez sélectionner votre zone de livraison",

@@ -386,7 +386,7 @@ export function GeneralSection({ canEdit, onNotify }: SettingsSectionProps) {
             className={`text-xs mt-1.5 ${phoneError ? "text-red-600 dark:text-red-400 font-semibold" : "text-muted"}`}
           >
             {phoneError ??
-              `${phoneCountry.name.fr} (+${phoneCountry.dial}) : saisissez le numéro sans l'indicatif.`}
+              `${phoneCountry.name.fr} (+${phoneCountry.dial}) : saisissez le numéro sans l'indicatif. Ce pays est aussi proposé par défaut aux clients dans le panier.`}
           </p>
         </div>
       </section>

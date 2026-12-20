@@ -239,7 +239,11 @@ export const en: Dictionary = {
     noModesBranch: (branch: string) =>
       `No service option (delivery, dine in, takeaway) is available for the ${branch} branch. Please choose another branch or contact the restaurant directly.`,
     errorPhoneEmpty: "Please enter your phone number",
-    errorPhoneFormat: "The number must have exactly 8 digits and start with 77 (e.g. 77123456)",
+    errorPhoneFormat: (country: string, example: string) =>
+      `Invalid mobile number for this country: ${country}.${example ? ` Example: ${example}` : ""}`,
+    phoneCountry: "Phone country",
+    phoneCountrySearch: "Search for a country or code",
+    phoneCountryNone: "No country found.",
     errorTableEmpty: "Please enter your table number",
     errorTableDigits: "The table number must contain digits only",
     errorZone: "Please select your delivery area",

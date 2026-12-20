@@ -23,6 +23,15 @@ export function formatInternationalPhone(phone: string): string {
   return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
 }
 
+/**
+ * Téléphone d'un client (commande) → « +25377123456 ». Depuis la V5.18 il est enregistré avec son
+ * indicatif ; avant, c'était toujours un numéro de Djibouti sans indicatif (« 77123456 »).
+ */
+export function customerPhoneE164(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  return phone.trim().startsWith("+") || digits.length > 8 ? `+${digits}` : `+253${digits}`;
+}
+
 /** Numéro enregistré → pays et numéro national, pour le modifier dans un formulaire. */
 export function splitPhone(phone: string): { country: string; national: string } {
   const digits = phone.replace(/\D/g, "");

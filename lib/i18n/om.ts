@@ -242,7 +242,11 @@ export const om: Dictionary = {
     noModesBranch: (branch: string) =>
       `Damee ${branch}f filannoon tajaajilaa (geejjiba, achumatti nyaachuu, fudhatanii deemuu) hin jiru. Maaloo damee biraa filadhaa ykn mana nyaataa kallattiin quunnamaa.`,
     errorPhoneEmpty: "Maaloo lakkoofsa bilbila keessanii galchaa",
-    errorPhoneFormat: "Lakkoofsi kun lakkoofsota 8 qofa qabaachuu fi 77n jalqabuu qaba (fkn: 77123456)",
+    errorPhoneFormat: (country: string, example: string) =>
+      `Lakkoofsi moobaayilaa biyya kanaaf sirrii miti: ${country}.${example ? ` Fakkeenya: ${example}` : ""}`,
+    phoneCountry: "Biyya bilbilaa",
+    phoneCountrySearch: "Biyya yookaan koodii barbaadi",
+    phoneCountryNone: "Biyyi hin argamne.",
     errorTableEmpty: "Maaloo lakkoofsa minjaala keessanii galchaa",
     errorTableDigits: "Lakkoofsi minjaalaa lakkoofsota qofa qabaachuu qaba",
     errorZone: "Maaloo naannoo dhiyeessii keessanii filadhaa",

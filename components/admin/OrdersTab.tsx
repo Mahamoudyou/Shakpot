@@ -21,6 +21,7 @@ import { useOrderAlerts, OrderAlertDeviceControls } from "@/components/admin/Ord
 import { useAdminSession } from "@/components/admin/AdminSession";
 import { createClient } from "@/lib/supabase/client";
 import { RESTAURANT_ID } from "@/lib/config";
+import { customerPhoneE164, formatInternationalPhone } from "@/lib/phoneValidation";
 import { useSiteSettings } from "@/lib/context/SiteSettingsContext";
 import { useDelivery } from "@/lib/context/DeliveryContext";
 import type { Database, Json, OrderStatus } from "@/types/database.types";
@@ -333,11 +334,11 @@ export function OrdersTab({ onNotify }: OrdersTabProps) {
                   <p className="font-bold">
                     {order.customer_name}
                     <a
-                      href={`tel:+253${order.customer_phone.replace(/\D/g, "").slice(-8)}`}
+                      href={`tel:${customerPhoneE164(order.customer_phone)}`}
                       className="ml-2 inline-flex items-center gap-1 font-semibold text-emerald-600 hover:underline"
                     >
                       <Phone className="w-3 h-3" />
-                      {order.customer_phone}
+                      {formatInternationalPhone(customerPhoneE164(order.customer_phone))}
                     </a>
                   </p>
                   {order.mode === "sur_place" && order.table_number && (

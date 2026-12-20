@@ -242,7 +242,11 @@ export const so: Dictionary = {
     noModesBranch: (branch: string) =>
       `Laanta ${branch} ma laha hab adeeg (keenid, halkan ku cun, qaado) oo diyaar ah. Fadlan dooro laan kale ama si toos ah ula xiriir makhaayadda.`,
     errorPhoneEmpty: "Fadlan geli lambarka taleefankaaga",
-    errorPhoneFormat: "Lambarku waa inuu ahaadaa 8 tiro oo ku bilaabmaa 77 (tusaale: 77123456)",
+    errorPhoneFormat: (country: string, example: string) =>
+      `Lambarka mobaylka ee dalkan sax ma aha: ${country}.${example ? ` Tusaale: ${example}` : ""}`,
+    phoneCountry: "Dalka taleefanka",
+    phoneCountrySearch: "Raadi dal ama koodh",
+    phoneCountryNone: "Dal lama helin.",
     errorTableEmpty: "Fadlan geli lambarka miiskaaga",
     errorTableDigits: "Lambarka miisku waa inuu ka koobnaadaa tirooyin oo keliya",
     errorZone: "Fadlan dooro aagga gaarsiinta",

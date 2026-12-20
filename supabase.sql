@@ -1,6 +1,11 @@
 -- ==============================================================================
 -- SCRIPT SQL HAUTEMENT SÉCURISÉ & IDEMPOTENT : SHAKPOT SAAS MULTI-RESTAURANTS
--- Version 5.17 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+-- Version 5.18 (Production Ready : Protection Owners, Tarifs Serveur, Zero-Trust Storage)
+--
+-- V5.18 :
+--   * Téléphone du client de n'importe quel pays : create_order_with_items accepte 6 à 15 chiffres et
+--     la limite de commandes compare les numéros internationaux en entier (les anciennes commandes,
+--     enregistrées sans indicatif, restent reconnues sur leurs 8 derniers chiffres)
 --
 -- V5.17 :
 --   * Personnel par branche : restaurant_staff.branch_slugs (NULL = toutes les branches, cas de tous les
@@ -1406,26 +1411,30 @@ BEGIN
     RAISE EXCEPTION 'Le numéro de téléphone du client est obligatoire.';
   END IF;
 
-  IF length(p_customer_phone) > 30 THEN
+  -- V5.18 : numéro de n'importe quel pays (6 à 15 chiffres, norme internationale)
+  v_phone_key := regexp_replace(p_customer_phone, '\D', '', 'g');
+  IF length(p_customer_phone) > 30 OR length(v_phone_key) NOT BETWEEN 6 AND 15 THEN
     RAISE EXCEPTION 'Numéro de téléphone invalide.';
   END IF;
 
   -- 2 bis. Limites de commande (Paramètres → Général) : N commandes maximum par numéro et par période.
-  -- Le numéro est comparé sur ses 8 derniers chiffres (« 77 12 34 56 » = « +253 77123456 »).
+  -- Deux numéros internationaux sont comparés en entier ; si l'un des deux est sans indicatif
+  -- (commandes d'avant la V5.18), sur les 8 derniers chiffres (« 77 12 34 56 » = « +253 77123456 »).
   IF coalesce(v_limit_max, 0) > 0 AND coalesce(v_limit_hours, 0) > 0 THEN
-    v_phone_key := right(regexp_replace(p_customer_phone, '\D', '', 'g'), 8);
-    IF v_phone_key <> '' THEN
-      SELECT count(*) INTO v_recent_orders
-      FROM public.orders
-      WHERE restaurant_id = p_restaurant_id
-        AND status <> 'annulee'
-        AND created_at > now() - make_interval(hours => v_limit_hours)
-        AND right(regexp_replace(customer_phone, '\D', '', 'g'), 8) = v_phone_key;
+    SELECT count(*) INTO v_recent_orders
+    FROM public.orders
+    WHERE restaurant_id = p_restaurant_id
+      AND status <> 'annulee'
+      AND created_at > now() - make_interval(hours => v_limit_hours)
+      AND CASE
+        WHEN trim(customer_phone) LIKE '+%' AND trim(p_customer_phone) LIKE '+%'
+          THEN regexp_replace(customer_phone, '\D', '', 'g') = v_phone_key
+        ELSE right(regexp_replace(customer_phone, '\D', '', 'g'), 8) = right(v_phone_key, 8)
+      END;
 
-      IF v_recent_orders >= v_limit_max THEN
-        RAISE EXCEPTION 'Limite atteinte : % commande(s) maximum par période de % heure(s) pour ce numéro. Merci de réessayer plus tard.',
-          v_limit_max, v_limit_hours;
-      END IF;
+    IF v_recent_orders >= v_limit_max THEN
+      RAISE EXCEPTION 'Limite atteinte : % commande(s) maximum par période de % heure(s) pour ce numéro. Merci de réessayer plus tard.',
+        v_limit_max, v_limit_hours;
     END IF;
   END IF;
 

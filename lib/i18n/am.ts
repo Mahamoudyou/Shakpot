@@ -240,7 +240,11 @@ export const am: Dictionary = {
     noModesBranch: (branch: string) =>
       `ለ${branch} ቅርንጫፍ ምንም የአገልግሎት አማራጭ (ማድረስ፣ እዚሁ መመገብ፣ ይዞ መሄድ) የለም። እባክዎ ሌላ ቅርንጫፍ ይምረጡ ወይም ምግብ ቤቱን በቀጥታ ያነጋግሩ።`,
     errorPhoneEmpty: "እባክዎ ስልክ ቁጥርዎን ያስገቡ",
-    errorPhoneFormat: "ቁጥሩ በትክክል 8 አሃዞች ሊኖሩት እና በ77 መጀመር አለበት (ለምሳሌ፦ 77123456)",
+    errorPhoneFormat: (country: string, example: string) =>
+      `ለዚህ አገር ትክክለኛ የሞባይል ቁጥር አይደለም፦ ${country}።${example ? ` ለምሳሌ፦ ${example}` : ""}`,
+    phoneCountry: "የስልክ አገር",
+    phoneCountrySearch: "አገር ወይም የአገር ኮድ ይፈልጉ",
+    phoneCountryNone: "ምንም አገር አልተገኘም።",
     errorTableEmpty: "እባክዎ የጠረጴዛ ቁጥርዎን ያስገቡ",
     errorTableDigits: "የጠረጴዛ ቁጥሩ አሃዞችን ብቻ መያዝ አለበት",
     errorZone: "እባክዎ የማድረሻ አካባቢዎን ይምረጡ",
